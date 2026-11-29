@@ -5,8 +5,10 @@ package parser
 import (
 	"fmt"
 	"go/types"
-	"strings"
+	"log/slog"
 	"sync"
+
+	"tgp/core/i18n"
 )
 
 type FileSystemImporter struct {
@@ -50,14 +52,22 @@ func (i *FileSystemImporter) Import(path string) (pkg *types.Package, err error)
 		}
 	}
 
-	// Внешние пакеты загружаем из export data
+	// Внешние пакеты: сначала export data тулчейна хоста; если она недоступна
+	// (тулчейн обновлён и формат export data новее ридера плагина) — из исходников.
 	if !i.loader.isLocalPackage(path) {
-		if pkg, err = i.loader.gcImporter.Import(path); err != nil {
-			name := path
-			if _, last, found := strings.CutLast(path, "/"); found {
-				name = last
+		if pkg, err = i.loader.importFromExportData(path); err != nil {
+			slog.Debug(i18n.Msg("export data unavailable, falling back to source"),
+				slog.String("package", path), slog.Any("error", err))
+
+			var info *PackageInfo
+			if info, err = i.loader.LoadPackageLazy(path); err != nil {
+				return // обязательный импорт недоступен — наверх вместо пустого стаба
 			}
-			pkg = types.NewPackage(path, name)
+			if info == nil || info.Types == nil {
+				pkg, err = nil, fmt.Errorf("package %s loaded without types", path)
+				return
+			}
+			pkg = info.Types
 			err = nil
 		}
 		i.mu.Lock()

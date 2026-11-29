@@ -296,6 +296,21 @@ func (l *AutonomousPackageLoader) exportLookup(path string) (rc io.ReadCloser, e
 	return os.Open(exportPath)
 }
 
+// importFromExportData загружает типы пакета из export data тулчейна хоста.
+// Формат export data привязан к версии тулчейна: если он на хосте новее ридера,
+// вшитого в плагин при сборке, pkgbits паникует — приводим панику к ошибке,
+// чтобы вызывающий код мог упасть на загрузку из исходников.
+func (l *AutonomousPackageLoader) importFromExportData(pkgPath string) (pkg *types.Package, err error) {
+
+	defer func() {
+		if r := recover(); r != nil {
+			pkg, err = nil, fmt.Errorf("export data unreadable for %s: %v", pkgPath, r)
+		}
+	}()
+
+	return l.gcImporter.Import(pkgPath)
+}
+
 func (l *AutonomousPackageLoader) isLocalPackage(pkgPath string) bool {
 
 	return l.modulePath != "" && (pkgPath == l.modulePath || strings.HasPrefix(pkgPath, l.modulePath+"/"))

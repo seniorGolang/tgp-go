@@ -1,5 +1,95 @@
 # Changelog
 
+## 1.1.1 — 2026-11-24
+
+### Плагины
+
+| Плагин | Изменение |
+|--------|-----------|
+| `mcp-server` | новый: `tg mcp -o …` — Go-сервер Model Context Protocol (`2026-07-28`) из контрактов `@tg mcp-server` |
+
+```mermaid
+flowchart LR
+  contracts["@tg mcp-server"] --> mcp["mcp-server (tg mcp)"]
+  mcp --> pkg["Go-пакет MCP-сервера"]
+  pkg --> http["Streamable HTTP: POST + SSE, сессии"]
+  pkg --> stdio["stdio: newline JSON-RPC"]
+  runtime["internal/mcp runtime"] --> pkg
+```
+
+### Аннотации
+
+| Аннотация | Уровень | Назначение |
+|-----------|---------|------------|
+| `mcp-server` | iface | семейство MCP-контрактов; несовместимо с `http-server` / `jsonRPC-server` / `ws-server` / `sse-server` / `stream` / `kafka` |
+| `mcp-path` / `mcp-http` / `mcp-stdio` | iface | путь endpoint (default `/mcp`); сужение транспортов (без них — оба) |
+| `title` / `version` / `mcp-instructions` | iface | `serverInfo` и `instructions` discover; длинный текст — `file:path[#Section]` |
+| `mcp-cache-ttl` / `mcp-cache-scope` | iface | hints кэша list/read (`ttlMs`, `public` / `private`) |
+| `mcp-list-changed` | iface | capability `listChanged` + subscribe-нотификации |
+| `mcp-ext-skills` / `mcp-skills=dir,…` / `mcp-ext-skills-dir` | iface | расширение Skills: статические каталоги (embed + sha256), `directoryRead` |
+| `mcp-ext-tasks` / `mcp-ext-ui` / `mcp-ext-oauth-cc` / `mcp-ext-enterprise-auth` / `mcp-resource-metadata` | iface | advertise расширений tasks / MCP Apps / auth; Protected Resource Metadata |
+| `mcp=tool\|resource\|template\|prompt\|complete\|resources-list\|skills-list\|skill-get\|directory` | method | роль метода (обязательная) |
+| `mcp-name` / `mcp-uri` / `mcp-mime` / `mcp-title` | method | wire-имя, URI / шаблон URI, MIME контента, заголовок элемента |
+| `mcp-content` / `mcp-annotations` / `mcp-icons` | method | формат ответа tool (`both` / `structured` / `text`), hints, `icons` в `tools/list` |
+| `mcp-ref` / `mcp-ui` / `mcp-ui-visibility` / `mcp-task` | method | цель completion; `ui://`-resource + visibility; tool возвращает task |
+| `mcp-header` | arg | bind значения в HTTP-заголовок `Mcp-Param-<name>` |
+
+### Возможности
+
+| Область | Дельта |
+|---------|--------|
+| `mcp-runtime` | рамка протокола: `initialize` (согласование версии из `SupportedProtocolVersions` — диалект tgp + релизы 2024-11-05 / 2025-03-26 / 2025-06-18), `ping`; сессии `Mcp-Session-Id` — DELETE закрывает вместе с потоком событий, GET открывает SSE-поток с пульсом; `_meta` и служебные заголовки необязательны |
+| `mcp-runtime` | типизированные result / JSONSchema / completion вместо `map[string]any` — compile-time схемы tools |
+| `mcp-server` | runtime-проверка required аргументов tool call; input schema с `DisallowUnknownFields` + `additionalProperties:false` |
+| `astg-db` | мультигрупповая БД контрактов: снапшот на группу (`<project>/<kind>/<version>/<group>.astg`), опция `--contracts-group` (единственная выбирается автоматически, иначе интерактив); `--all-contracts` в Info |
+| `client-go` | SSE status-канал: комментарии сервера (`:connected` / heartbeat) пробрасываются клиенту |
+| `client-go` | структурные JSON-RPC ошибки в стримах: errs-канал + аксессоры `Code()` |
+| `server` | `TrustProxy` + `Private`/`Loopback` в дефолтном `fiber.Config` |
+
+### Исправления
+
+| Область | Проблема | Исправление |
+|---------|----------|-------------|
+| `mcp-runtime` | нотификации получали ответ `-32601` | диспетчер отбрасывает нотификации — guard в `Handle` вместо пер-транспортных фильтров |
+| `client-go` | цепочка TLS/oauth2 зависела от порядка `ConfigTLS` / `TokenSource` (oauth2.Transport без `Unwrap` рвал `httpTransportOf`) | композиция один раз в `New`: base transport → oauth2 → `token.Resource`; порядок опций не важен |
+| `client-go` | слайс внешнего типа схлопывался в тип элемента | убраны special-case ветки в `fieldTypeFromTypeRef` / `ForClient` |
+| `client-go` | указательные скаляры в query-аргументах печатались адресом (`fmt.Sprint`) | разыменование аргумента перед Sprint |
+| `server` | bearer пропускал запрос (`Next`) при незаданном auth | deny (fail-closed) |
+| `server` | JWKS-кэш затирал актуальный ключ при обновлении | LRU/TTL/cooldown с отдачей stale на время refresh |
+| `server` | SSE-слот освобождался once-релизом до конца стрима | handoff writer'у — слот живёт до конца стрима |
+| `server` | subject в deny-логе не обрезался; после 405 отсутствовал return; ошибка Listen health-сервера смешивалась с основной | клип subject, return после 405, изоляция ошибки Listen |
+| `server` | JSON-RPC `data` ошибки всегда `Nil` | ошибка метода передаётся в `data`; internal-ошибки маскируют и `message`, и `data` |
+| `server` | `DisableStartupMessage` удалён в Fiber v3 — стартовый баннер возвращался | баннер глушится хуком `OnPreStartupMessage` |
+| `mcp-server` | импорт contracts в генерируемые интерфейсы давал цикл `contracts → mcp → contracts` | приватные service-интерфейсы в mcp-пакете |
+| `mcp` | DTO с полем `type` путались с content blocks | whitelist дискриминаторов в `ToolResultFromAny` |
+| `astg` | nil в кэше пакетов и затирание named return ломали повторные загрузки; ключи error types были нестабильны | безопасный кэш лоадера; дедуп ошибок по `TypeID` / `TypeName` |
+| `cdb` | запись index и проекта не была атомарной | атомарная запись |
+| `init-go` | `data` JSON-RPC-ошибки не декодировался | `rpcError` встраивает `Error` с `json:"data",inline` |
+| `swagger` | `desc` терялся на nullable-`$ref` и слайсах DTO | описание переносится в `variableToSchema`; для `$ref` — allOf-обёртка |
+
+### Поведение
+
+| Область | Дельта |
+|---------|--------|
+| генерация | шаблоны server / client-go / init-go переведены на Fiber v3: `fiber/v2` → `fiber/v3`, `adaptor/v2` → `v3/middleware/adaptor`, `contrib/websocket` → `contrib/v3`; `*fiber.Ctx` → `fiber.Ctx` (значение), `UserContext` → `Context`, `BodyParser` → `Bind().Body`, `Redirect().To()` |
+| `init-go` | scaffold: `srv.Fiber().Listen` → `srv.Listen`; шаблон `.golangci.yml` синхронизирован с корневым конфигом |
+
+### Миграция
+
+| Область | Было | Стало |
+|---------|------|-------|
+| Fiber | v2 | v3 — перегенерировать server и scaffold (`srv.Listen` вместо `srv.Fiber().Listen`) |
+| `astg-db` | один снапшот на `project@version` | снапшот на группу `contracts-dir`; выбор группы — `--contracts-group` |
+| `client-go` Auth | транспорт зависел от порядка `ConfigTLS` / `TokenSource` | порядок опций не важен — цепочка собирается в `New` |
+
+### Установка
+
+```bash
+tg pkg add https://github.com/seniorGolang/tgp-go:mcp-server
+```
+
+---
+
 ## 1.1.0 — 2026-09-15
 
 ### Аннотации

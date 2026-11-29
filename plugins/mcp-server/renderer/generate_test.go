@@ -43,6 +43,7 @@ type EchoOut struct {
 import (
 	"context"
 	"example.com/app/contracts/dto"
+	"example.com/app/mcp"
 )
 // @tg mcp-server
 // @tg title=Weather
@@ -57,6 +58,9 @@ type WeatherMCP interface {
 	// @tg mcp=prompt
 	// @tg mcp-name=brief
 	Brief(ctx context.Context, in dto.EchoIn) (out []dto.EchoOut, err error)
+	// @tg mcp=complete
+	// @tg mcp-ref=brief
+	CompleteBrief(ctx context.Context, ref mcp.CompletionRef, argument mcp.CompleteArgument, completeCtx mcp.CompleteContext) (completion mcp.Completion, err error)
 }
 `), 0o644); err != nil {
 		t.Fatal(err)
@@ -110,6 +114,19 @@ type WeatherMCP interface {
 					},
 					Results: []*model.Variable{{Name: "out", TypeID: outTypeID, IsSlice: true}, {Name: "err", TypeID: "error"}},
 				},
+				{
+					Name: "CompleteBrief", Annotations: tags.DocTags{model.TagMCPKind: model.MCPKindComplete, model.TagMCPRef: "brief"},
+					Args: []*model.Variable{
+						{Name: "ctx", TypeID: "context:Context"},
+						{Name: "ref", TypeID: "example.com/app/mcp:CompletionRef"},
+						{Name: "argument", TypeID: "example.com/app/mcp:CompleteArgument"},
+						{Name: "completeCtx", TypeID: "example.com/app/mcp:CompleteContext"},
+					},
+					Results: []*model.Variable{
+						{Name: "completion", TypeID: "example.com/app/mcp:Completion"},
+						{Name: "err", TypeID: "error"},
+					},
+				},
 			},
 		}},
 	}
@@ -136,6 +153,13 @@ type WeatherMCP interface {
 	}
 	if strings.Contains(interfacesBody, `"example.com/app/contracts"`) {
 		t.Fatal("interfaces.go must not import contracts package")
+	}
+	for _, fragment := range []string{
+		"CompleteBrief(ctx context.Context, ref CompletionRef, argument CompleteArgument, completeCtx CompleteContext) (completion Completion, err error)",
+	} {
+		if !strings.Contains(interfacesBody, fragment) {
+			t.Fatalf("interfaces.go missing typed completion signature %q:\n%s", fragment, interfacesBody)
+		}
 	}
 	body, err := os.ReadFile(filepath.Join(outDir, "server.go"))
 	if err != nil {
@@ -193,6 +217,15 @@ type WeatherMCP interface {
 	if echoIdx < 0 || regionIdx < 0 || callIdx < 0 || echoIdx >= regionIdx || regionIdx >= callIdx {
 		t.Fatalf("required checks must run before service call in echo case")
 	}
+	for _, fragment := range []string{
+		`refKey == "brief"`,
+		`server.services.weatherMCP.CompleteBrief(ctx, ref, argument, completeCtx)`,
+		"func (server *Server) complete(ctx context.Context, refKey string, ref CompletionRef, argument CompleteArgument, completeCtx CompleteContext, meta RequestMeta) (completion Completion, err error)",
+	} {
+		if !strings.Contains(dispatchBody, fragment) {
+			t.Fatalf("dispatch missing completion routing %q:\n%s", fragment, dispatchBody)
+		}
+	}
 
 	impl := `package mcp
 import (
@@ -208,6 +241,10 @@ func (weather) ReadCurrent(ctx context.Context, city string) (out dto.EchoOut, e
 }
 func (weather) Brief(ctx context.Context, in dto.EchoIn) (out []dto.EchoOut, err error) {
 	return []dto.EchoOut{{Text: in.Text}}, nil
+}
+func (weather) CompleteBrief(ctx context.Context, ref CompletionRef, argument CompleteArgument, completeCtx CompleteContext) (completion Completion, err error) {
+	completion.Values = []string{argument.Value}
+	return
 }
 `
 	if err = os.WriteFile(filepath.Join(outDir, "impl_test_support.go"), []byte(impl), 0o644); err != nil {

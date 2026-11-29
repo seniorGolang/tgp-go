@@ -29,8 +29,8 @@ func (r *ClientRenderer) RenderExchangeTypes(contract *model.Contract) (err erro
 		}
 		name := typ.TypeName
 		if name == "" {
-			if idx := strings.LastIndex(typeID, ":"); idx >= 0 {
-				name = typeID[idx+1:]
+			if _, last, ok := strings.CutLast(typeID, ":"); ok {
+				name = last
 			} else {
 				name = typeID
 			}

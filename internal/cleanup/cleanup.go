@@ -25,12 +25,12 @@ func GeneratedFiles(outDir string) (err error) {
 	for _, file := range files {
 		filePath := path.Join(outDir, file.Name())
 		if file.IsDir() {
-			if err = GeneratedFiles(filePath); err != nil {
-				slog.Warn(i18n.Msg("failed to cleanup subdirectory"), slog.String("directory", filePath), slog.String("error", err.Error()))
+			if lerr := GeneratedFiles(filePath); lerr != nil {
+				slog.Warn(i18n.Msg("failed to cleanup subdirectory"), slog.String("directory", filePath), slog.String("error", lerr.Error()))
 			}
 			if isEmpty, _ := isDirEmpty(filePath); isEmpty {
-				if err = os.Remove(filePath); err != nil {
-					slog.Warn(i18n.Msg("failed to remove empty directory during cleanup"), slog.String("directory", filePath), slog.String("error", err.Error()))
+				if lerr := os.Remove(filePath); lerr != nil {
+					slog.Warn(i18n.Msg("failed to remove empty directory during cleanup"), slog.String("directory", filePath), slog.String("error", lerr.Error()))
 				}
 			}
 			continue
@@ -42,26 +42,30 @@ func GeneratedFiles(outDir string) (err error) {
 		}
 
 		var genFile *os.File
-		if genFile, err = os.Open(filePath); err == nil {
-			reader := bufio.NewReader(genFile)
-			found := false
-			for range 10 {
-				var line string
-				if line, err = reader.ReadString('\n'); err != nil {
-					break
-				}
-				if strings.Contains(line, generated.ByToolGateway) {
-					found = true
-					break
-				}
+		var openErr error
+		if genFile, openErr = os.Open(filePath); openErr != nil {
+			continue
+		}
+		reader := bufio.NewReader(genFile)
+		found := false
+		for range 10 {
+			var line string
+			var readErr error
+			if line, readErr = reader.ReadString('\n'); readErr != nil {
+				break
 			}
-			_ = genFile.Close()
+			if strings.Contains(line, generated.ByToolGateway) {
+				found = true
+				break
+			}
+		}
+		_ = genFile.Close()
 
-			if found {
-				if err = os.Remove(filePath); err != nil {
-					slog.Warn(i18n.Msg("failed to remove generated file during cleanup"), slog.String("file", filePath), slog.String("error", err.Error()))
-				}
-			}
+		if !found {
+			continue
+		}
+		if lerr := os.Remove(filePath); lerr != nil {
+			slog.Warn(i18n.Msg("failed to remove generated file during cleanup"), slog.String("file", filePath), slog.String("error", lerr.Error()))
 		}
 	}
 

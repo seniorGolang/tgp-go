@@ -66,6 +66,10 @@ func Contract(contract *model.Contract, project *model.Project) (err error) {
 		return
 	}
 
+	if err = contractMCPAnnotations(project, contract); err != nil {
+		return
+	}
+
 	return
 }
 

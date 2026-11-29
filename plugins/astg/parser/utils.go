@@ -123,12 +123,12 @@ func makeTypeID(pkgPath string, typeName string) (id string) {
 
 func splitTypeID(typeID string) (parts []string) {
 
-	idx := strings.LastIndex(typeID, ":")
-	if idx == -1 {
+	before, after, ok := strings.CutLast(typeID, ":")
+	if !ok {
 		parts = []string{typeID}
 		return
 	}
-	parts = []string{typeID[:idx], typeID[idx+1:]}
+	parts = []string{before, after}
 	return
 }
 

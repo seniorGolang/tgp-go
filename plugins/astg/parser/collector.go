@@ -107,11 +107,15 @@ func CollectWithExcludeDirs(version string, svcDir string, excludeDirs []string)
 		}
 
 		var pkgInfo *PackageInfo
-		if pkgInfo, err = loader.LoadPackageLazy(pkgPath); err != nil {
+		var lerr error
+		if pkgInfo, lerr = loader.LoadPackageLazy(pkgPath); lerr != nil {
 			slog.Debug(i18n.Msg("Package not found, skipping file"),
 				slog.String("package", pkgPath),
 				slog.String("file", filePathAbs),
-				slog.String("error", err.Error()))
+				slog.String("error", lerr.Error()))
+			continue
+		}
+		if pkgInfo == nil {
 			continue
 		}
 

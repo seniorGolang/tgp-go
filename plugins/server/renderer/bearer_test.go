@@ -54,12 +54,26 @@ func TestRenderTransport_BearerWiring(t *testing.T) {
 		"StatusForbidden",
 		"srvctx.Subject",
 		"bearer.WellKnownPath",
-		"if srv.auth != nil",
 		"srv.auth.Authenticate",
 		"func New(log *slog.Logger, options ...Option) (srv *Server)",
 	} {
 		if !strings.Contains(serverSource, fragment) {
 			t.Fatalf("server.go missing %q:\n%s", fragment, serverSource)
+		}
+	}
+	if !strings.Contains(serverSource, `if srv.auth == nil`) {
+		t.Fatal("bearerMiddleware must guard on srv.auth == nil")
+	}
+	if !strings.Contains(serverSource, `denyBearer(ftx, "unconfigured", "")`) {
+		t.Fatal("bearerMiddleware must deny when auth is unconfigured")
+	}
+	if idx := strings.Index(serverSource, `if srv.auth == nil`); idx >= 0 {
+		branch := serverSource[idx:]
+		if end := strings.Index(branch, "\n\t}"); end > 0 {
+			branch = branch[:end]
+		}
+		if strings.Contains(branch, "Next()") {
+			t.Fatal("bearerMiddleware must not Next() when auth is nil")
 		}
 	}
 	if strings.Contains(serverSource, "initErr") {

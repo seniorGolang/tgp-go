@@ -31,6 +31,9 @@ func contractKafkaAnnotations(project *model.Project, contract *model.Contract) 
 	if model.ContractIsHTTPFamily(project, contract) {
 		return fmt.Errorf("contract %q: kafka contracts cannot combine with http-server/jsonRPC-server/ws-server/sse-server", contract.Name)
 	}
+	if model.ContractIsMCP(project, contract) {
+		return fmt.Errorf("contract %q: kafka contracts cannot combine with mcp-server", contract.Name)
+	}
 	if model.IsAnnotationSet(project, contract, nil, nil, model.TagStream) {
 		return fmt.Errorf("contract %q: kafka contracts cannot use stream annotation", contract.Name)
 	}

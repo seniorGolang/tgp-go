@@ -3,6 +3,7 @@
 package parser
 
 import (
+	"fmt"
 	"go/types"
 	"strings"
 	"sync"
@@ -53,8 +54,8 @@ func (i *FileSystemImporter) Import(path string) (pkg *types.Package, err error)
 	if !i.loader.isLocalPackage(path) {
 		if pkg, err = i.loader.gcImporter.Import(path); err != nil {
 			name := path
-			if idx := strings.LastIndex(path, "/"); idx >= 0 {
-				name = path[idx+1:]
+			if _, last, found := strings.CutLast(path, "/"); found {
+				name = last
 			}
 			pkg = types.NewPackage(path, name)
 			err = nil
@@ -72,6 +73,10 @@ func (i *FileSystemImporter) Import(path string) (pkg *types.Package, err error)
 		if info, err = i.loader.LoadPackageMinimal(path, i.requiredImports); err != nil {
 			return
 		}
+	}
+	if info == nil || info.Types == nil {
+		err = fmt.Errorf("package %s loaded without types", path)
+		return
 	}
 
 	i.mu.Lock()

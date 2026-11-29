@@ -99,7 +99,8 @@ type UserService interface {
 - `file:путь` — содержимое файла (путь от корня проекта);
 - `file:путь#Заголовок` — секция markdown с указанным заголовком.
 
-Удобно для длинных OpenAPI-описаний: `file:docs/api.md#Description`.
+Удобно для длинных текстов: OpenAPI `desc` / `summary`, MCP `mcp-instructions`
+(`file:docs/api.md#Description`, `file:docs/mcp-instructions.md`).
 
 ## Уровни и приоритет
 

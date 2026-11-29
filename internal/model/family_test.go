@@ -12,15 +12,15 @@ func TestContractMarks(t *testing.T) {
 
 	project := &Project{}
 
-	httpFamily, kafka := ContractMarks(project, nil)
-	if httpFamily || kafka {
+	httpFamily, kafka, mcp := ContractMarks(project, nil)
+	if httpFamily || kafka || mcp {
 		t.Fatal("nil contract")
 	}
 
 	httpContract := &Contract{Name: "Http", Annotations: tags.DocTags{TagServerHTTP: ""}}
-	httpFamily, kafka = ContractMarks(project, httpContract)
-	if !httpFamily || kafka {
-		t.Fatalf("http: httpFamily=%v kafka=%v", httpFamily, kafka)
+	httpFamily, kafka, mcp = ContractMarks(project, httpContract)
+	if !httpFamily || kafka || mcp {
+		t.Fatalf("http: httpFamily=%v kafka=%v mcp=%v", httpFamily, kafka, mcp)
 	}
 
 	rpcContract := &Contract{Name: "Rpc", Annotations: tags.DocTags{TagServerJSONRPC: ""}}
@@ -39,14 +39,20 @@ func TestContractMarks(t *testing.T) {
 	}
 
 	kafkaContract := &Contract{Name: "Orders", Annotations: tags.DocTags{TagKafka: ""}}
-	httpFamily, kafka = ContractMarks(project, kafkaContract)
-	if httpFamily || !kafka {
-		t.Fatalf("kafka: httpFamily=%v kafka=%v", httpFamily, kafka)
+	httpFamily, kafka, mcp = ContractMarks(project, kafkaContract)
+	if httpFamily || !kafka || mcp {
+		t.Fatalf("kafka: httpFamily=%v kafka=%v mcp=%v", httpFamily, kafka, mcp)
+	}
+
+	mcpContract := &Contract{Name: "Weather", Annotations: tags.DocTags{TagServerMCP: ""}}
+	httpFamily, kafka, mcp = ContractMarks(project, mcpContract)
+	if httpFamily || kafka || !mcp {
+		t.Fatalf("mcp: httpFamily=%v kafka=%v mcp=%v", httpFamily, kafka, mcp)
 	}
 
 	plain := &Contract{Name: "Plain"}
-	httpFamily, kafka = ContractMarks(project, plain)
-	if httpFamily || kafka {
+	httpFamily, kafka, mcp = ContractMarks(project, plain)
+	if httpFamily || kafka || mcp {
 		t.Fatal("plain contract has no family")
 	}
 }
@@ -60,5 +66,22 @@ func TestContractIsKafkaIgnoresLegacy(t *testing.T) {
 	}
 	if !ContractHasLegacyKafkaRole(project, legacy) {
 		t.Fatal("legacy role expected")
+	}
+}
+
+func TestContractMCPTransportsDefaultBoth(t *testing.T) {
+
+	project := &Project{}
+	contract := &Contract{Name: "Weather", Annotations: tags.DocTags{TagServerMCP: ""}}
+	if !ContractMCPHTTP(project, contract) || !ContractMCPStdio(project, contract) {
+		t.Fatal("default both transports")
+	}
+	httpOnly := &Contract{Name: "HTTP", Annotations: tags.DocTags{TagServerMCP: "", TagMCPHTTP: ""}}
+	if !ContractMCPHTTP(project, httpOnly) || ContractMCPStdio(project, httpOnly) {
+		t.Fatal("mcp-http only")
+	}
+	stdioOnly := &Contract{Name: "Stdio", Annotations: tags.DocTags{TagServerMCP: "", TagMCPStdio: ""}}
+	if ContractMCPHTTP(project, stdioOnly) || !ContractMCPStdio(project, stdioOnly) {
+		t.Fatal("mcp-stdio only")
 	}
 }

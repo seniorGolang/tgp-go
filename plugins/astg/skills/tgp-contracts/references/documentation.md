@@ -40,13 +40,14 @@ Do **not** put transport wiring (`http-path`, mapping modes, codecs) into prose 
 
 ## Long text: `file:` refs
 
-Any annotation value may be `file:path` or `file:path#Section` (path relative to project root). Resolved by ASTG before generators run.
+Any annotation value may be `file:path` or `file:path#Section` (path relative to project root). Resolved by ASTG before generators run — including OpenAPI `desc` / `summary` / `tagDesc` and MCP `mcp-instructions`.
 
 ```go
 // @tg desc=`file:docs/user-api.md#GetUser`
+// @tg mcp-instructions=`file:docs/mcp-instructions.md`
 ```
 
-Use `file:` when the text is multi-paragraph or shared across methods. Keep short `summary` / field `desc` inline.
+Use `file:` when the text is multi-paragraph or shared across methods. Keep short `summary` / field `desc` / instructions inline.
 
 ## Placement
 

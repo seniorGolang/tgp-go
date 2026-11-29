@@ -3,14 +3,15 @@
 package model
 
 // ContractMarks возвращает enable-семьи контракта по маркерам аннотаций.
-func ContractMarks(project *Project, contract *Contract) (httpFamily bool, kafka bool) {
+func ContractMarks(project *Project, contract *Contract) (httpFamily bool, kafka bool, mcp bool) {
 
 	if contract == nil {
-		return false, false
+		return false, false, false
 	}
 	httpFamily = ContractIsHTTPFamily(project, contract)
 	kafka = ContractIsKafka(project, contract)
-	return httpFamily, kafka
+	mcp = ContractIsMCP(project, contract)
+	return httpFamily, kafka, mcp
 }
 
 // ContractIsHTTPFamily — контракт HTTP-семьи: http-server / jsonRPC-server / ws-server / sse-server.

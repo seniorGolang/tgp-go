@@ -72,17 +72,13 @@ func LoadIndex(root string) (idx *Index, err error) {
 
 func SaveIndex(root string, idx *Index) (err error) {
 
-	if err = os.MkdirAll(root, 0o700); err != nil {
-		return fmt.Errorf("mkdir root: %w", err)
-	}
-
 	var data []byte
 	if data, err = yaml.Marshal(idx); err != nil {
 		return fmt.Errorf("marshal index: %w", err)
 	}
 
 	p := filepath.Join(root, indexFilename)
-	if err = os.WriteFile(p, data, 0o600); err != nil {
+	if err = writeFileAtomic(p, data); err != nil {
 		return fmt.Errorf("write index: %w", err)
 	}
 	return

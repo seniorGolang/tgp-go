@@ -19,13 +19,13 @@ func (f *Flowchart) NodeWithText(name, text string) *Flowchart {
 
 func (f *Flowchart) NodeWithMarkdown(name, markdownText string) *Flowchart {
 
-	f.body = append(f.body, fmt.Sprintf("    %s[\"`%s`\"]", name, markdownText))
+	f.body = append(f.body, fmt.Sprintf("    %s[\"`%s`\"]", name, markdownText)) //nolint:gocritic // mermaid markdown node syntax, not Go quoting
 	return f
 }
 
 func (f *Flowchart) NodeWithNewLines(name, textWithNewLines string) *Flowchart {
 
-	f.body = append(f.body, fmt.Sprintf("    %s[\"`%s`\"]", name, textWithNewLines))
+	f.body = append(f.body, fmt.Sprintf("    %s[\"`%s`\"]", name, textWithNewLines)) //nolint:gocritic // mermaid markdown node syntax, not Go quoting
 	return f
 }
 

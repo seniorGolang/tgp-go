@@ -30,7 +30,7 @@ func BoldItalic(text string) (s string) {
 }
 
 func Code(text string) (s string) {
-	return fmt.Sprintf("`%s`", text)
+	return fmt.Sprintf("`%s`", text) //nolint:gocritic // markdown inline code fences, not Go quoting
 }
 
 func Highlight(text string) (s string) {

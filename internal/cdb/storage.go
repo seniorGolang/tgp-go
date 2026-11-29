@@ -1,6 +1,7 @@
 package cdb
 
 import (
+	"bytes"
 	"compress/gzip"
 	"encoding/json"
 	"fmt"
@@ -57,22 +58,13 @@ func WriteProject(root string, relPath string, project *model.Project) (err erro
 	}
 	path := filepath.Join(root, relPath)
 
-	if err = os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return fmt.Errorf("mkdir: %w", err)
-	}
-
 	var data []byte
 	if data, err = json.Marshal(project); err != nil {
-		return fmt.Errorf("marshal project: %w", err)
+		return fmt.Errorf("marshal: %w", err)
 	}
 
-	var f *os.File
-	if f, err = os.Create(path); err != nil {
-		return fmt.Errorf("create file: %w", err)
-	}
-	defer func() { _ = f.Close() }()
-
-	gz := gzip.NewWriter(f)
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
 	if _, err = gz.Write(data); err != nil {
 		_ = gz.Close()
 		return fmt.Errorf("write gzip: %w", err)
@@ -80,5 +72,6 @@ func WriteProject(root string, relPath string, project *model.Project) (err erro
 	if err = gz.Close(); err != nil {
 		return fmt.Errorf("close gzip: %w", err)
 	}
-	return
+
+	return writeFileAtomic(path, buf.Bytes())
 }

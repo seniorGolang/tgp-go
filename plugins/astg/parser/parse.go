@@ -32,8 +32,9 @@ func (l *AutonomousPackageLoader) parsePackageFiles(pkgDir string, buildCtx *bui
 
 		filePath := filepath.Join(pkgDir, entry.Name())
 		var match bool
-		if match, err = buildCtx.MatchFile(pkgDir, entry.Name()); err != nil {
-			slog.Debug(i18n.Msg("Failed to check build tags"), slog.String("file", filePath), slog.Any("error", err))
+		var lerr error
+		if match, lerr = buildCtx.MatchFile(pkgDir, entry.Name()); lerr != nil {
+			slog.Debug(i18n.Msg("Failed to check build tags"), slog.String("file", filePath), slog.Any("error", lerr))
 			continue
 		}
 		if !match {
@@ -42,8 +43,7 @@ func (l *AutonomousPackageLoader) parsePackageFiles(pkgDir string, buildCtx *bui
 
 		var file *ast.File
 		if file, err = parser.ParseFile(l.fset, filePath, nil, parser.ParseComments); err != nil {
-			slog.Debug(i18n.Msg("Failed to parse file"), slog.String("file", filePath), slog.Any("error", err))
-			continue
+			return
 		}
 
 		files = append(files, file)

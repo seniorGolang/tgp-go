@@ -98,7 +98,7 @@ func (g *generator) generateWebSocketPath(paths map[string]types.Path, contract 
 	args := streamNonChannelVariables(g.project, method.Args)
 	g.registerStruct(requestName, contract.PkgPath, method, args, contentJSON, true)
 	wireMethod := model.JSONRPCWireMethod(contract.Name, method.Name)
-	methodBlock := fmt.Sprintf("%s (`%s`): %s", method.Name, wireMethod, strings.TrimSpace(descriptionFromMethod(method)))
+	methodBlock := fmt.Sprintf("%s (`%s`): %s", method.Name, wireMethod, strings.TrimSpace(descriptionFromMethod(method))) //nolint:gocritic // OpenAPI description markdown, not Go quoting
 	wsPath := model.ContractWSPath(g.project, contract)
 	pathValue := paths[wsPath]
 	if pathValue.Get == nil {

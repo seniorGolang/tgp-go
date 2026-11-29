@@ -147,7 +147,7 @@ func readGitFile(gitDir string, fileName string) (content []byte, err error) {
 	if !strings.HasPrefix(targetAbsPath, baseDir+string(os.PathSeparator)) {
 		return nil, fmt.Errorf("unsafe git path: %s", targetAbsPath)
 	}
-	return os.ReadFile(targetAbsPath)
+	return os.ReadFile(targetAbsPath) //nolint:gosec // G703 — путь проверен HasPrefix относительно baseDir
 }
 
 func loadEntry(rootDir string, cacheFile string, projectID string, contractsDir string, excludeDirs []string) (project *model.Project, valid bool) {

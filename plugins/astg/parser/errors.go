@@ -26,11 +26,17 @@ func analyzeMethodErrors(project *model.Project, loader *AutonomousPackageLoader
 
 			errorsMap := make(map[string]*model.ErrorInfo)
 			for _, errInfo := range errorsFromImplementations {
-				key := fmt.Sprintf("%s:%s", errInfo.PkgPath, errInfo.TypeName)
+				key := errInfo.TypeID
+				if key == "" {
+					key = fmt.Sprintf("%s:%s", errInfo.PkgPath, errInfo.TypeName)
+				}
 				errorsMap[key] = errInfo
 			}
 			for _, errInfo := range errorsFromHandlers {
-				key := fmt.Sprintf("%s:%s", errInfo.PkgPath, errInfo.TypeName)
+				key := errInfo.TypeID
+				if key == "" {
+					key = fmt.Sprintf("%s:%s", errInfo.PkgPath, errInfo.TypeName)
+				}
 				if _, exists := errorsMap[key]; exists {
 					continue
 				}
@@ -49,14 +55,14 @@ func analyzeMethodErrors(project *model.Project, loader *AutonomousPackageLoader
 				if typeID == "" {
 					continue
 				}
-				if err = ensureTypeLoaded(typeID, project, loader); err != nil {
+				if lerr := ensureTypeLoaded(typeID, project, loader); lerr != nil {
 					slog.Debug(i18n.Msg("Error type not found, skipping"),
 						slog.String("contract", contract.Name),
 						slog.String("method", method.Name),
 						slog.String("typeID", typeID),
 						slog.String("pkgPath", errInfo.PkgPath),
 						slog.String("typeName", errInfo.TypeName),
-						slog.String("error", err.Error()))
+						slog.String("error", lerr.Error()))
 				}
 			}
 		}
@@ -126,6 +132,8 @@ func findErrorTypesInMethodBody(body *ast.BlockStmt, signature *types.Signature,
 	ast.Inspect(body, func(node ast.Node) bool {
 
 		switch n := node.(type) {
+		case *ast.FuncLit:
+			return false
 		case *ast.ReturnStmt:
 			if signature == nil {
 				break
@@ -162,7 +170,7 @@ func appendErrorTypeRef(expr ast.Expr, pkgInfo *PackageInfo, seen map[string]boo
 	if errorRef == nil {
 		return
 	}
-	key := fmt.Sprintf("%s:%s", errorRef.PkgPath, errorRef.Name)
+	key := fmt.Sprintf("%s:%s", errorRef.PkgPath, errorRef.TypeName)
 	if seen[key] {
 		return
 	}
@@ -216,16 +224,11 @@ func errorTypeRefFromExpr(expr ast.Expr, pkgInfo *PackageInfo) (errorRef *model.
 		symbolName = schemaTypeName
 	}
 
-	symbolPkgPath := symbolPkgPathFromExpr(expr, pkgInfo, schemaPkgPath)
-	if symbolPkgPath == "" {
-		symbolPkgPath = schemaPkgPath
-	}
-
 	errorRef = &model.ErrorTypeReference{
-		PkgPath:  symbolPkgPath,
+		PkgPath:  schemaPkgPath,
 		Name:     symbolName,
 		TypeName: schemaTypeName,
-		FullName: fmt.Sprintf("%s.%s", symbolPkgPath, symbolName),
+		FullName: fmt.Sprintf("%s.%s", schemaPkgPath, schemaTypeName),
 	}
 	return
 }
@@ -260,38 +263,6 @@ func symbolNameFromExpr(expr ast.Expr, pkgInfo *PackageInfo) (name string) {
 	return
 }
 
-func symbolPkgPathFromExpr(expr ast.Expr, pkgInfo *PackageInfo, defaultPkgPath string) (pkgPath string) {
-
-	if expr == nil || pkgInfo == nil || pkgInfo.TypeInfo == nil {
-		return defaultPkgPath
-	}
-
-	switch e := expr.(type) {
-	case *ast.UnaryExpr:
-		if e.Op == token.AND {
-			return symbolPkgPathFromExpr(e.X, pkgInfo, defaultPkgPath)
-		}
-		return symbolPkgPathFromExpr(e.X, pkgInfo, defaultPkgPath)
-	case *ast.SelectorExpr:
-		if selection, ok := pkgInfo.TypeInfo.Selections[e]; ok && selection != nil {
-			return objectPkgPath(selection.Obj())
-		}
-		if obj, ok := pkgInfo.TypeInfo.Uses[e.Sel]; ok && obj != nil {
-			return objectPkgPath(obj)
-		}
-	case *ast.Ident:
-		if obj, ok := pkgInfo.TypeInfo.Uses[e]; ok && obj != nil {
-			if path := objectPkgPath(obj); path != "" {
-				return path
-			}
-		}
-	case *ast.CompositeLit:
-		return typePkgPathFromTypeExpr(e.Type, pkgInfo, defaultPkgPath)
-	}
-
-	return defaultPkgPath
-}
-
 func typeNameFromTypeExpr(typeExpr ast.Expr) (name string) {
 
 	switch t := typeExpr.(type) {
@@ -303,37 +274,6 @@ func typeNameFromTypeExpr(typeExpr ast.Expr) (name string) {
 		return typeNameFromTypeExpr(t.X)
 	}
 
-	return
-}
-
-func typePkgPathFromTypeExpr(typeExpr ast.Expr, pkgInfo *PackageInfo, defaultPkgPath string) (pkgPath string) {
-
-	switch t := typeExpr.(type) {
-	case *ast.Ident:
-		if obj, ok := pkgInfo.TypeInfo.Uses[t]; ok && obj != nil {
-			if path := objectPkgPath(obj); path != "" {
-				return path
-			}
-		}
-		return defaultPkgPath
-	case *ast.SelectorExpr:
-		if selection, ok := pkgInfo.TypeInfo.Selections[t]; ok && selection != nil {
-			return objectPkgPath(selection.Obj())
-		}
-	case *ast.StarExpr:
-		return typePkgPathFromTypeExpr(t.X, pkgInfo, defaultPkgPath)
-	}
-
-	return defaultPkgPath
-}
-
-func objectPkgPath(obj types.Object) (pkgPath string) {
-
-	if obj == nil || obj.Pkg() == nil {
-		return
-	}
-
-	pkgPath = obj.Pkg().Path()
 	return
 }
 
@@ -359,6 +299,7 @@ func namedConcreteErrorType(typ types.Type) (named *types.Named) {
 		return named
 	}
 
+	named = nil
 	return
 }
 
@@ -411,7 +352,7 @@ func errorInfosFromReferences(errorRefs []*model.ErrorTypeReference) (errors []*
 
 	errorsMap := make(map[string]*model.ErrorInfo)
 	for _, errorRef := range errorRefs {
-		key := fmt.Sprintf("%s:%s", errorRef.PkgPath, errorRef.Name)
+		key := fmt.Sprintf("%s:%s", errorRef.PkgPath, errorRef.TypeName)
 		if _, exists := errorsMap[key]; exists {
 			continue
 		}
@@ -436,7 +377,10 @@ func extractErrorsFromImplementations(method *model.Method, contract *model.Cont
 		}
 
 		for _, errInfo := range errorInfosFromReferences(implMethod.ErrorTypes) {
-			key := fmt.Sprintf("%s:%s", errInfo.PkgPath, errInfo.TypeName)
+			key := errInfo.TypeID
+			if key == "" {
+				key = fmt.Sprintf("%s:%s", errInfo.PkgPath, errInfo.TypeName)
+			}
 			errorsMap[key] = errInfo
 		}
 	}

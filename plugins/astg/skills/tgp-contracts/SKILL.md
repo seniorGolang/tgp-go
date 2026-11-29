@@ -32,7 +32,7 @@ DTO types are resolved via imports/`go/types`, so `contracts/dto` (and other imp
 2. Edit interfaces in `contracts/` and DTO in `contracts/dto` — not generated server/client/kafka packages.
 3. Put annotations in comments: `// @tg name[=value] …`
 4. Values with spaces/special chars → backticks: `` // @tg http-path=`/users/:id` ``
-5. Document public surface: package `title`/`version`/`desc`, method `summary`/`desc`, DTO/`arg` `desc` — see [references/documentation.md](references/documentation.md). Long OpenAPI text → `file:docs/api.md` or `file:docs/api.md#Section`.
+5. Document public surface: package `title`/`version`/`desc`, method `summary`/`desc`, DTO/`arg` `desc` — see [references/documentation.md](references/documentation.md). Long text → `file:docs/api.md` or `file:docs/api.md#Section` (same form for MCP `mcp-instructions`).
 6. Export the model again and verify contract family, method annotations, arguments/results, referenced types, and resolved descriptions.
 7. Regenerate every affected surface (table below), then compile its consumers. For multi-generator flows see `tgp-pipeline`.
 

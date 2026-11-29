@@ -22,6 +22,7 @@ generator flags — each skill and `tg plugin doc <plugin>` is the source of tru
 | Inspect resolved model (`jq`, local or DB) | `tgp-astg-json` |
 | Bootstrap a **new** Go service repo | `tgp-init-go` (manual) |
 | Fiber transport | `tgp-server` |
+| MCP server (stdio / Streamable HTTP, 2026-07-28) | `tgp-mcp-server` |
 | Go SDK | `tgp-client-go` |
 | TypeScript SDK / npm package | `tgp-client-ts` |
 | OpenAPI file or Swagger UI | `tgp-swagger` |
@@ -54,6 +55,7 @@ Copy and track:
 | docs only (`summary` / `desc` / `file:`) | `tgp-swagger` (clients if they embed docs) |
 | `npm*` package meta | `tgp-client-ts` with `--package-json` |
 | `@tg kafka` / topic / codec / acks | `tgp-kafka-pub-go` and/or `tgp-kafka-sub-go` |
+| `@tg mcp-server` / tools / resources / prompts | `tgp-mcp-server` |
 
 Never hand-edit generated trees to “fix” a contract mistake — fix sources and re-run.
 
@@ -62,6 +64,10 @@ Never hand-edit generated trees to “fix” a contract mistake — fix sources 
 **New HTTP service from scratch**
 
 1. `tgp-init-go` → 2. `tgp-contracts` → 3. `tgp-astg-json` → 4. `tgp-server` + `tgp-swagger` → 5. clients if needed.
+
+**New MCP server from scratch**
+
+1. `tgp-contracts` (`@tg mcp-server`, no HTTP/kafka mix) → 2. `tgp-astg-json` → 3. `tgp-mcp-server` → 4. implement + wire `Handler` / `ServeStdio`.
 
 **SDK-only consumer of existing contracts**
 
@@ -79,7 +85,7 @@ Never hand-edit generated trees to “fix” a contract mistake — fix sources 
 
 - Prefer `tg astg json -o .tg/…` + `jq` over pasting full model JSON into chat
 - `--from-db` skips hook save in the same run
-- Kafka and HTTP-family annotations never share one interface
+- Kafka, HTTP-family, and `mcp-server` annotations never share one interface
 - Generator `--out` / `-o` rules differ by plugin (`tg plugin doc`)
 
 ## Dig deeper

@@ -639,7 +639,7 @@ client := %s.New("http://localhost:9000",
 	for _, opt := range options {
 		md.PlainText(fmt.Sprintf("- **%s** - %s", markdown.Code(opt.name), opt.description))
 		md.LF()
-		md.PlainText(fmt.Sprintf("  Сигнатура: `%s`", opt.signature))
+		md.PlainText(fmt.Sprintf("  Сигнатура: `%s`", opt.signature)) //nolint:gocritic // markdown inline code, not Go quoting
 		md.LF()
 		md.CodeBlocks(markdown.SyntaxHighlightGo, opt.example)
 		md.LF()

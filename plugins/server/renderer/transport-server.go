@@ -345,7 +345,7 @@ func (r *transportRenderer) bearerMiddleware() Code {
 		Params(Err().Error()).
 		BlockFunc(func(bg *Group) {
 			bg.If(Id("srv").Dot("auth").Op("==").Nil()).Block(
-				Return(Id(VarNameFtx).Dot("Next").Call()),
+				Return(Id("srv").Dot("denyBearer").Call(Id(VarNameFtx), Lit("unconfigured"), Lit(""))),
 			)
 			bg.If(Qual(PackageStrings, "HasPrefix").Call(Id(VarNameFtx).Dot("Path").Call(), Lit("/.well-known/"))).Block(
 				Return(Id(VarNameFtx).Dot("Next").Call()),

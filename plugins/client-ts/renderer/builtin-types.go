@@ -24,9 +24,8 @@ func lastSegment(pkgPath string) string {
 	if pkgPath == "" {
 		return ""
 	}
-	i := strings.LastIndex(pkgPath, "/")
-	if i >= 0 {
-		return pkgPath[i+1:]
+	if _, last, ok := strings.CutLast(pkgPath, "/"); ok {
+		return last
 	}
 	return pkgPath
 }

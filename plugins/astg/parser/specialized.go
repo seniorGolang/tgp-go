@@ -239,7 +239,9 @@ func (l *AutonomousPackageLoader) LoadPackageMinimal(pkgPath string, requiredImp
 		Imports:     imports,
 	}
 
+	l.mu.Lock()
 	l.cache[pkgPath] = info
+	l.mu.Unlock()
 
 	return
 }

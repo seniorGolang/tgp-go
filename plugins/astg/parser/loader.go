@@ -67,14 +67,14 @@ func (l *AutonomousPackageLoader) LoadPackageLazy(pkgPath string) (info *Package
 
 	l.mu.RLock()
 	var ok bool
-	if info, ok = l.cache[pkgPath]; ok {
+	if info, ok = l.cache[pkgPath]; ok && info != nil {
 		l.mu.RUnlock()
 		return
 	}
 	l.mu.RUnlock()
 
 	l.mu.Lock()
-	if info, ok = l.cache[pkgPath]; ok {
+	if info, ok = l.cache[pkgPath]; ok && info != nil {
 		l.mu.Unlock()
 		return
 	}
@@ -123,6 +123,9 @@ func (l *AutonomousPackageLoader) LoadPackageLazy(pkgPath string) (info *Package
 	var pkg *types.Package
 	if pkg, err = cfg.Check(pkgPath, l.fset, files, typeInfo); err != nil {
 		if pkg == nil {
+			l.mu.Lock()
+			delete(l.cache, pkgPath)
+			l.mu.Unlock()
 			return nil, fmt.Errorf("type checking failed for %s: %w", pkgPath, err)
 		}
 		err = nil
@@ -141,7 +144,9 @@ func (l *AutonomousPackageLoader) LoadPackageLazy(pkgPath string) (info *Package
 		Imports:     imports,
 	}
 
+	l.mu.Lock()
 	l.cache[pkgPath] = info
+	l.mu.Unlock()
 
 	return
 }

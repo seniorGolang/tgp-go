@@ -189,7 +189,7 @@ func getAllInterfacesFromLoader(loader *AutonomousPackageLoader) (interfaces map
 	allPackages := loader.GetAllPackages()
 
 	for _, pkgInfo := range allPackages {
-		if pkgInfo.Types == nil {
+		if pkgInfo == nil || pkgInfo.Types == nil {
 			continue
 		}
 

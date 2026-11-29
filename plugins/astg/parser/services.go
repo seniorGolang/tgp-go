@@ -8,11 +8,13 @@ import (
 	"go/parser"
 	"go/token"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 
+	"tgp/core/i18n"
 	"tgp/internal"
 	"tgp/internal/generated"
 	"tgp/internal/helper"
@@ -62,7 +64,9 @@ func findServices(project *model.Project, loader *AutonomousPackageLoader) (err 
 	for _, filePath := range candidateFiles {
 		fset := token.NewFileSet()
 		var file *ast.File
-		if file, err = parser.ParseFile(fset, filePath, nil, parser.ParseComments); err != nil {
+		var lerr error
+		if file, lerr = parser.ParseFile(fset, filePath, nil, parser.ParseComments); lerr != nil {
+			slog.Debug(i18n.Msg("Failed to parse service candidate"), slog.String("file", filePath), slog.Any("error", lerr))
 			continue
 		}
 

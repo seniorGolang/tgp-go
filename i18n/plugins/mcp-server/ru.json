@@ -1,0 +1,7 @@
+{
+  "MCP server generator (stdio + Streamable HTTP, protocol 2026-07-28)": "Генератор MCP-сервера (stdio + Streamable HTTP, протокол 2026-07-28)",
+  "Generate MCP Go server": "Сгенерировать MCP Go-сервер",
+  "Path to contracts folder (relative to rootDir)": "Путь к каталогу контрактов (относительно rootDir)",
+  "Path to output directory (package name = basename)": "Путь к каталогу вывода (basename = имя пакета)",
+  "Comma-separated list of contracts for filtering": "Список контрактов через запятую для фильтрации"
+}

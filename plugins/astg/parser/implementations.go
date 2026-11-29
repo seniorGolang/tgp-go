@@ -152,7 +152,11 @@ func findImplementations(project *model.Project, loader *AutonomousPackageLoader
 				}
 				if !pkgLoaded {
 					pkgDir := filepath.Dir(goFiles[0])
-					if implPkgInfo, err = loader.LoadPackageFromFiles(pkgPath, pkgDir, fset, parsedFiles); err != nil {
+					var lerr error
+					if implPkgInfo, lerr = loader.LoadPackageFromFiles(pkgPath, pkgDir, fset, parsedFiles); lerr != nil {
+						slog.Debug(i18n.Msg("Failed to load implementation package"),
+							slog.String("package", pkgPath),
+							slog.Any("error", lerr))
 						continue
 					}
 					pkgLoaded = true
@@ -361,13 +365,16 @@ func implementsContract(structType structInfo, contract *model.Contract, _file *
 	var ok bool
 	var contractPkgInfo *PackageInfo
 	if contractPkgInfo, ok = loader.GetPackage(contract.PkgPath); !ok {
-		var err error
-		if contractPkgInfo, err = loader.LoadPackageLazy(contract.PkgPath); err != nil {
+		var lerr error
+		if contractPkgInfo, lerr = loader.LoadPackageLazy(contract.PkgPath); lerr != nil {
 			slog.Debug(i18n.Msg("Failed to load contract package"),
 				slog.String("package", contract.PkgPath),
-				slog.String("error", err.Error()))
+				slog.String("error", lerr.Error()))
 			return
 		}
+	}
+	if contractPkgInfo == nil || contractPkgInfo.Types == nil {
+		return
 	}
 
 	contractIfaceObj := contractPkgInfo.Types.Scope().Lookup(contract.Name)

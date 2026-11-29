@@ -8,18 +8,18 @@ const (
 
 	HeaderSessionID = "Mcp-Session-Id"
 
-	MetaProtocolVersion     = "io.modelcontextprotocol/protocolVersion"
-	MetaClientInfo          = "io.modelcontextprotocol/clientInfo"
-	MetaClientCapabilities  = "io.modelcontextprotocol/clientCapabilities"
-	MetaServerInfo          = "io.modelcontextprotocol/serverInfo"
-	MetaLogLevel            = "io.modelcontextprotocol/logLevel"
-	MetaSubscriptionID      = "io.modelcontextprotocol/subscriptionId"
+	MetaProtocolVersion    = "io.modelcontextprotocol/protocolVersion"
+	MetaClientInfo         = "io.modelcontextprotocol/clientInfo"
+	MetaClientCapabilities = "io.modelcontextprotocol/clientCapabilities"
+	MetaServerInfo         = "io.modelcontextprotocol/serverInfo"
+	MetaLogLevel           = "io.modelcontextprotocol/logLevel"
+	MetaSubscriptionID     = "io.modelcontextprotocol/subscriptionId"
 
-	ResultComplete       = "complete"
-	ResultInputRequired  = "input_required"
-	ResultTask           = "task"
-	CacheScopePublic     = "public"
-	CacheScopePrivate    = "private"
+	ResultComplete      = "complete"
+	ResultInputRequired = "input_required"
+	ResultTask          = "task"
+	CacheScopePublic    = "public"
+	CacheScopePrivate   = "private"
 
 	ExtSkills         = "io.modelcontextprotocol/skills"
 	ExtTasks          = "io.modelcontextprotocol/tasks"
@@ -30,12 +30,12 @@ const (
 	MIMEAppHTML = "text/html;profile=mcp-app"
 	MIMEDir     = "inode/directory"
 
-	ErrorInvalidRequest  = -32600
-	ErrorMethodNotFound  = -32601
-	ErrorInvalidParams   = -32602
-	ErrorInternal        = -32603
-	ErrorHeaderMismatch  = -32020
-	ErrorMissingCapability = -32021
+	ErrorInvalidRequest     = -32600
+	ErrorMethodNotFound     = -32601
+	ErrorInvalidParams      = -32602
+	ErrorInternal           = -32603
+	ErrorHeaderMismatch     = -32020
+	ErrorMissingCapability  = -32021
 	ErrorUnsupportedVersion = -32022
 )
 
@@ -57,11 +57,11 @@ type Implementation struct {
 
 // ClientCapabilities — capabilities из request _meta.
 type ClientCapabilities struct {
-	Experimental map[string]any       `json:"experimental,omitempty"`
+	Experimental map[string]any         `json:"experimental,omitempty"`
 	Elicitation  *ElicitationCapability `json:"elicitation,omitempty"`
-	Roots        *RootsCapability     `json:"roots,omitempty"`
-	Sampling     *SamplingCapability  `json:"sampling,omitempty"`
-	Extensions   map[string]any       `json:"extensions,omitempty"`
+	Roots        *RootsCapability       `json:"roots,omitempty"`
+	Sampling     *SamplingCapability    `json:"sampling,omitempty"`
+	Extensions   map[string]any         `json:"extensions,omitempty"`
 }
 
 // ElicitationCapability — поддержка elicitation.
@@ -80,11 +80,11 @@ type SamplingCapability struct{}
 
 // ServerCapabilities — advertise в discover.
 type ServerCapabilities struct {
-	Experimental map[string]any        `json:"experimental,omitempty"`
-	Extensions   map[string]any        `json:"extensions,omitempty"`
-	Tools        *ToolsCapability      `json:"tools,omitempty"`
-	Resources    *ResourcesCapability  `json:"resources,omitempty"`
-	Prompts      *PromptsCapability    `json:"prompts,omitempty"`
+	Experimental map[string]any         `json:"experimental,omitempty"`
+	Extensions   map[string]any         `json:"extensions,omitempty"`
+	Tools        *ToolsCapability       `json:"tools,omitempty"`
+	Resources    *ResourcesCapability   `json:"resources,omitempty"`
+	Prompts      *PromptsCapability     `json:"prompts,omitempty"`
 	Completions  *CompletionsCapability `json:"completions,omitempty"`
 }
 

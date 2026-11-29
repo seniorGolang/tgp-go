@@ -61,6 +61,14 @@ func (e *JSONEmitter) Close() (err error) {
 	return nil
 }
 
+// discardEmitter глушит исходящие сообщения: нотификации по спеке не получают
+// ответа, поэтому транспорт отдаёт диспетчеру пустой emitter.
+type discardEmitter struct{}
+
+func (discardEmitter) Notify(Message) (err error) { return nil }
+func (discardEmitter) Result(Message) (err error) { return nil }
+func (discardEmitter) Close() (err error)         { return nil }
+
 // SSEEmitter — text/event-stream response.
 type SSEEmitter struct {
 	writer  http.ResponseWriter

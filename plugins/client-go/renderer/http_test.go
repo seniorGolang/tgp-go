@@ -270,6 +270,66 @@ func TestRenderServiceClient_QuerySliceUsesCSVJoin(t *testing.T) {
 	}
 }
 
+func TestRenderServiceClient_QueryOptionalPointerScalars(t *testing.T) {
+
+	project := &model.Project{
+		ModulePath: "example",
+		Types:      map[string]*model.Type{},
+		Contracts: []*model.Contract{
+			{
+				Name:    "Team",
+				PkgPath: "example/contracts",
+				ID:      "Team",
+				Annotations: tags.DocTags{
+					model.TagServerHTTP: "",
+					model.TagHTTPPrefix: "api/v1",
+				},
+				Methods: []*model.Method{
+					{
+						Name: "GetGroup",
+						Args: []*model.Variable{
+							{Name: "ctx", TypeID: "context:Context"},
+							{Name: "groupID", TypeID: "uint64", NumberOfPointers: 1},
+							{Name: "managerID", TypeID: "uint64", NumberOfPointers: 1},
+						},
+						Results: []*model.Variable{
+							{Name: "groups", TypeID: "int64", IsSlice: true},
+							{Name: "err", TypeID: "error"},
+						},
+						Annotations: tags.DocTags{
+							model.TagHTTPMethod: "GET",
+							model.TagHTTPPath:   "/group",
+							model.TagHTTPArg:    "groupID|group_id,managerID|manager_id",
+						},
+					},
+				},
+			},
+		},
+	}
+	dir := filepath.Join(t.TempDir(), "client")
+	renderer := NewClientRenderer(project, dir, "example", "client")
+	if err := renderer.RenderJSONRPCPackage(dir); err != nil {
+		t.Fatalf("RenderJSONRPCPackage: %v", err)
+	}
+	if err := renderer.RenderHTTP(); err != nil {
+		t.Fatalf("RenderHTTP: %v", err)
+	}
+	if err := renderer.RenderServiceClient(project.Contracts[0]); err != nil {
+		t.Fatalf("RenderServiceClient: %v", err)
+	}
+	content, err := os.ReadFile(filepath.Join(dir, "team-client.go"))
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	source := string(content)
+	if strings.Contains(source, "*fmt.Sprint(") {
+		t.Fatalf("must not dereference fmt.Sprint result:\n%s", source)
+	}
+	if !strings.Contains(source, "fmt.Sprint(*groupID)") || !strings.Contains(source, "fmt.Sprint(*managerID)") {
+		t.Fatalf("optional pointer scalars must be dereferenced inside Sprint:\n%s", source)
+	}
+}
+
 func TestRenderServiceClient_QueryStringSliceUsesJoin(t *testing.T) {
 
 	project := &model.Project{

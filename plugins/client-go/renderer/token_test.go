@@ -74,8 +74,14 @@ func TestRenderToken_WithBearerSecurity(t *testing.T) {
 	if !strings.Contains(options, "func TokenSource(src oauth2.TokenSource) Option") {
 		t.Fatalf("TokenSource missing:\n%s", options)
 	}
-	if !strings.Contains(options, "oauth2.Transport") {
-		t.Fatalf("oauth2.Transport missing:\n%s", options)
+	if strings.Contains(options, "oauth2.Transport") {
+		t.Fatalf("TokenSource must not wrap transport in options.go:\n%s", options)
+	}
+	if !strings.Contains(options, "cli.tokenSrc = src") {
+		t.Fatalf("TokenSource must store the source for New composition:\n%s", options)
+	}
+	if !strings.Contains(options, "cli.tlsConfig = tlsConfig") {
+		t.Fatalf("ConfigTLS must store the config for New composition:\n%s", options)
 	}
 	if !strings.Contains(options, "func ResourceTokens(obtain token.ObtainFunc)") || !strings.Contains(options, "AuthOption") {
 		t.Fatalf("ResourceTokens AuthOption missing:\n%s", options)
@@ -224,6 +230,10 @@ func TestRenderClient_App2AppDefaultAuth(t *testing.T) {
 	clientSrc := mustRead(t, filepath.Join(dir, "client.go"))
 	for _, fragment := range []string{
 		"func (cli *Client) wireResourceAuth()",
+		"func (cli *Client) applyTLS()",
+		"cli.applyTLS()",
+		"&oauth2.Transport{",
+		"cli.tokenSrc != nil",
 		"token.Resource",
 		"token.JWTBearer",
 		"token.Exchange",
@@ -233,6 +243,9 @@ func TestRenderClient_App2AppDefaultAuth(t *testing.T) {
 		if !strings.Contains(clientSrc, fragment) {
 			t.Fatalf("client.go missing %q:\n%s", fragment, clientSrc)
 		}
+	}
+	if !strings.Contains(strings.Join(strings.Fields(clientSrc), " "), "tokenSrc oauth2.TokenSource") {
+		t.Fatalf("client.go missing tokenSrc field:\n%s", clientSrc)
 	}
 	if !strings.Contains(options, "func TokenRetry(") {
 		t.Fatalf("TokenRetry missing:\n%s", options)

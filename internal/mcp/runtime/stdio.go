@@ -5,7 +5,6 @@ package runtime
 import (
 	"bufio"
 	"context"
-	"encoding/json"
 	"io"
 	"sync"
 )
@@ -48,12 +47,12 @@ func (s *Engine) ServeStdio(ctx context.Context, stdin io.Reader, stdout io.Writ
 				if msg, decodeErr = DecodeMessage(payload); decodeErr != nil {
 					_ = write(NewErrorMessage(nil, ErrorInvalidRequest, decodeErr.Error(), nil))
 				} else if msg.IsNotification() {
-					_ = s.Handle(ctx, msg, &stdioEmitter{write: write, id: msg.ID})
+					_ = s.Handle(ctx, msg, discardEmitter{}) // нотификации никогда не получают ответа
 				} else {
 					workers.Add(1)
 					go func(msg Message) {
 						defer workers.Done()
-						emitter := &stdioEmitter{write: write, id: msg.ID}
+						emitter := &stdioEmitter{write: write}
 						if handleErr := s.Handle(ctx, msg, emitter); handleErr != nil {
 							if protocol, ok := AsProtocolError(handleErr); ok {
 								_ = write(NewErrorMessage(msg.ID, protocol.Code, protocol.Message, protocol.Data))
@@ -76,9 +75,7 @@ func (s *Engine) ServeStdio(ctx context.Context, stdin io.Reader, stdout io.Writ
 }
 
 type stdioEmitter struct {
-	write  func(Message) error
-	id     json.RawMessage
-	result bool
+	write func(Message) error
 }
 
 func (e *stdioEmitter) Notify(msg Message) (err error) {
@@ -88,7 +85,6 @@ func (e *stdioEmitter) Notify(msg Message) (err error) {
 
 func (e *stdioEmitter) Result(msg Message) (err error) {
 
-	e.result = true
 	return e.write(msg)
 }
 

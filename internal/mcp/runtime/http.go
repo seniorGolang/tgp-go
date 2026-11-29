@@ -73,9 +73,7 @@ func (s *Engine) serveHTTP(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	if msg.IsNotification() && msg.Method != "" {
-		if msg.Method == "notifications/cancelled" || msg.Method == "notifications/initialized" {
-			_ = s.Handle(request.Context(), msg, discardEmitter{})
-		}
+		_ = s.Handle(request.Context(), msg, discardEmitter{}) // 202 без тела; семантика нотификаций — в Handle
 		writer.WriteHeader(http.StatusAccepted)
 		return
 	}
@@ -255,12 +253,6 @@ func writeHTTPError(writer http.ResponseWriter, status int, msg Message) {
 	writer.WriteHeader(status)
 	_, _ = writer.Write(data)
 }
-
-type discardEmitter struct{}
-
-func (discardEmitter) Notify(Message) error  { return nil }
-func (discardEmitter) Result(Message) error  { return nil }
-func (discardEmitter) Close() error          { return nil }
 
 // AcceptOK проверяет Accept header содержит json и event-stream.
 func AcceptOK(accept string) (ok bool) {

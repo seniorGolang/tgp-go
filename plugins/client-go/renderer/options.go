@@ -77,11 +77,9 @@ func (r *ClientRenderer) RenderClientOptions() (err error) {
 	if r.HasJSONRPC() || r.HasHTTP() || r.HasWS() {
 		srcFile.Line().Func().Id("ConfigTLS").Params(Id("tlsConfig").Op("*").Qual(PackageTLS, "Config")).Params(Id("Option")).BlockFunc(func(bg *Group) {
 			bg.Return(Func().Params(Id("cli").Op("*").Id("Client"))).BlockFunc(func(returnBg *Group) {
-				returnBg.If(Id("cli").Dot("httpClient").Op("!=").Nil()).Block(
-					If(List(Id("transport"), Id("ok")).Op(":=").Id("httpTransportOf").Call(Id("cli").Dot("httpClient").Dot("Transport")).Op(";").Id("ok")).Block(
-						Id("transport").Dot("TLSClientConfig").Op("=").Id("tlsConfig"),
-					),
-				)
+				if r.HasJSONRPC() || r.HasHTTP() {
+					returnBg.Id("cli").Dot("tlsConfig").Op("=").Id("tlsConfig")
+				}
 				if r.HasJSONRPC() {
 					returnBg.Id("cli").Dot("rpcOpts").Op("=").Append(Id("cli").Dot("rpcOpts"), Qual(r.pkgPath(outDir)+"/jsonrpc", "ConfigTLS").Call(Id("tlsConfig")))
 				}
@@ -168,16 +166,10 @@ func (r *ClientRenderer) RenderClientOptions() (err error) {
 				if r.hasApp2AppAuth() {
 					returnBg.Id("cli").Dot("authSkip").Op("=").True()
 				}
-				returnBg.If(Id("cli").Dot("httpClient").Op("==").Nil().Op("||").Id("src").Op("==").Nil()).Block(
+				returnBg.If(Id("src").Op("==").Nil()).Block(
 					Return(),
 				)
-				returnBg.Id("cli").Dot("httpClient").Dot("Transport").Op("=").Op("&").Qual(PackageOAuth2, "Transport").Values(Dict{
-					Id("Base"):   Id("cli").Dot("httpClient").Dot("Transport"),
-					Id("Source"): Id("src"),
-				})
-				if r.HasJSONRPC() {
-					returnBg.Id("cli").Dot("rpcOpts").Op("=").Append(Id("cli").Dot("rpcOpts"), Qual(r.pkgPath(outDir)+"/jsonrpc", "ClientHTTP").Call(Id("cli").Dot("httpClient")))
-				}
+				returnBg.Id("cli").Dot("tokenSrc").Op("=").Id("src")
 			})
 		})
 	}

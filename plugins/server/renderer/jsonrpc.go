@@ -121,7 +121,7 @@ func (r *contractRenderer) rpcMethodFuncWithContext(srcFile *GoFile, typeGen *ty
 						Id("logger").Dot("Error").Call(Lit("JSON-RPC internal error"), Qual(PackageSlog, "Any").Call(Lit("error"), Err())),
 					),
 				)
-				ig.Return(Id("makeErrorResponseJsonRPC").Call(Id("requestBase").Dot("ID"), Id("code"), Err().Dot("Error").Call(), Nil()))
+				ig.Return(Id("makeErrorResponseJsonRPC").Call(Id("requestBase").Dot("ID"), Id("code"), Err().Dot("Error").Call(), Err()))
 			})
 			bg.Id("responseBase").Op("=").Op("&").Id("baseJSONRPC").Values(Dict{
 				Id("ID"):      Id("requestBase").Dot("ID"),

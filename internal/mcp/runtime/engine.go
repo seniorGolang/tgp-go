@@ -33,38 +33,38 @@ type ResourcesListFunc func(ctx context.Context, cursor string, meta RequestMeta
 
 // Engine — MCP protocol engine (stdio + HTTP).
 type Engine struct {
-	Info           Implementation
-	Capabilities   ServerCapabilities
-	Instructions   string
-	TTLMs          int
-	CacheScope     string
-	Supported      []string
-	Path           string
-	OriginAllow    map[string]struct{}
-	StateKey       []byte
-	Tools          []Tool
-	Resources      []Resource
-	Templates      []ResourceTemplate
-	Prompts        []Prompt
-	ToolHeaders    map[string]map[string]string // toolName -> jsonPath -> headerName
-	CallTool       ToolFunc
-	ReadResource   ResourceReadFunc
-	GetPrompt      PromptGetFunc
-	Complete       CompleteFunc
-	ListResources  ResourcesListFunc
-	ListSkills     SkillsListFunc
-	GetSkill       SkillGetFunc
-	ListDirectory  DirectoryListFunc
-	Hub            *Hub
-	Cancels        *CancelRegistry
-	Authorize      func(token string) error
-	ListPageSize   int // размер страницы tools/prompts/templates/static resources; 0 = без нарезки
-	methods        map[string]func(context.Context, Message, RequestMeta, Emitter) error
-	skills         skillSource
-	tasks          TaskStore
-	resourceMeta   *ProtectedResource
-	sessMu         sync.Mutex
-	sessions       map[string]context.CancelFunc // идентификатор сессии → отмена потока событий
+	Info          Implementation
+	Capabilities  ServerCapabilities
+	Instructions  string
+	TTLMs         int
+	CacheScope    string
+	Supported     []string
+	Path          string
+	OriginAllow   map[string]struct{}
+	StateKey      []byte
+	Tools         []Tool
+	Resources     []Resource
+	Templates     []ResourceTemplate
+	Prompts       []Prompt
+	ToolHeaders   map[string]map[string]string // toolName -> jsonPath -> headerName
+	CallTool      ToolFunc
+	ReadResource  ResourceReadFunc
+	GetPrompt     PromptGetFunc
+	Complete      CompleteFunc
+	ListResources ResourcesListFunc
+	ListSkills    SkillsListFunc
+	GetSkill      SkillGetFunc
+	ListDirectory DirectoryListFunc
+	Hub           *Hub
+	Cancels       *CancelRegistry
+	Authorize     func(token string) error
+	ListPageSize  int // размер страницы tools/prompts/templates/static resources; 0 = без нарезки
+	methods       map[string]func(context.Context, Message, RequestMeta, Emitter) error
+	skills        skillSource
+	tasks         TaskStore
+	resourceMeta  *ProtectedResource
+	sessMu        sync.Mutex
+	sessions      map[string]context.CancelFunc // идентификатор сессии → отмена потока событий
 }
 
 // NewEngine создаёт server с дефолтами.
@@ -130,8 +130,8 @@ func (s *Engine) Handle(ctx context.Context, msg Message, emitter Emitter) (err 
 	if msg.Method == "notifications/cancelled" {
 		return s.handleCancelled(ctx, msg, RequestMeta{}, emitter)
 	}
-	if !msg.IsRequest() && msg.IsNotification() {
-		return nil
+	if msg.IsNotification() {
+		return nil // спека JSON-RPC/MCP: на нотификации не отвечают — ни результатом, ни ошибкой
 	}
 	meta, metaErr := ParseRequestMeta(msg.Params)
 	if metaErr != nil {

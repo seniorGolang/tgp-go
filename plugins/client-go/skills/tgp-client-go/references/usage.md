@@ -23,6 +23,8 @@
 | `WithMetrics` / `LatencyBuckets` | Prometheus (client-owned registry) |
 | `Auth` / `TokenSource` | see [auth.md](auth.md) |
 
+Options are order-independent: TLS, token source and resource transport are composed once in `New` (base TLS → `oauth2.Transport` → `token.Resource`). Options are valid only as `New` arguments; applying an `Option` to an already built client is not supported.
+
 Do not enable full request logging around secrets without reviewing `log-skip`.
 
 ## RPC batch

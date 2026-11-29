@@ -137,7 +137,7 @@ func TestAnalyzeMethodErrors_skipsMissingTypeID(t *testing.T) {
 				Name: "Supply",
 				Methods: []*model.Method{
 					{
-						Name: "Get",
+						Name:   "Get",
 						Errors: nil,
 					},
 				},

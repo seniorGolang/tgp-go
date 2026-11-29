@@ -25,6 +25,10 @@ func (r *ClientRenderer) RenderClient() (err error) {
 	srcFile.ImportName(PackageOS, "os")
 	srcFile.ImportName(PackageSync, "sync")
 	srcFile.ImportName(PackageTime, PackageTime)
+	if r.HasJSONRPC() || r.HasHTTP() {
+		srcFile.ImportName(PackageTLS, "tls")
+		srcFile.ImportName(PackageSlog, "slog")
+	}
 	if r.HasJSONRPC() {
 		srcFile.ImportName(PackageContext, "context")
 		srcFile.ImportName(PackageURL, "url")
@@ -107,6 +111,17 @@ func (r *ClientRenderer) RenderClient() (err error) {
 				bg.Id("cli").Dot("httpErrorDecoder").Op("=").Id("defaultHTTPErrorDecoder")
 			}
 			bg.Id("cli").Dot("applyOpts").Call(Id("opts"))
+			if r.HasJSONRPC() || r.HasHTTP() {
+				bg.Id("cli").Dot("applyTLS").Call()
+			}
+			if r.hasTokenPackage() {
+				bg.If(Id("cli").Dot("tokenSrc").Op("!=").Nil()).Block(
+					Id("cli").Dot("httpClient").Dot("Transport").Op("=").Op("&").Qual(PackageOAuth2, "Transport").Values(Dict{
+						Id("Base"):   Id("cli").Dot("httpClient").Dot("Transport"),
+						Id("Source"): Id("cli").Dot("tokenSrc"),
+					}),
+				)
+			}
 			if r.hasTokenPackage() || r.hasApp2AppAuth() {
 				bg.Id("cli").Dot("wireResourceAuth").Call()
 			}
@@ -119,6 +134,18 @@ func (r *ClientRenderer) RenderClient() (err error) {
 			bg.Return()
 		})
 
+	if r.HasJSONRPC() || r.HasHTTP() {
+		srcFile.Line().Func().Params(Id("cli").Op("*").Id("Client")).Id("applyTLS").Params().BlockFunc(func(bg *Group) {
+			bg.If(Id("cli").Dot("tlsConfig").Op("==").Nil().Op("||").Id("cli").Dot("httpClient").Op("==").Nil()).Block(
+				Return(),
+			)
+			bg.If(List(Id("transport"), Id("ok")).Op(":=").Id("httpTransportOf").Call(Id("cli").Dot("httpClient").Dot("Transport")).Op(";").Id("ok")).Block(
+				Id("transport").Dot("TLSClientConfig").Op("=").Id("cli").Dot("tlsConfig"),
+				Return(),
+			)
+			bg.Qual(PackageSlog, "Warn").Call(Lit("client: TLS config skipped: no *http.Transport in transport chain"))
+		})
+	}
 	if r.hasTokenPackage() || r.hasApp2AppAuth() {
 		tokenPkg := r.pkgPath(outDir) + "/token"
 		srcFile.Line().Func().Params(Id("cli").Op("*").Id("Client")).Id("wireResourceAuth").Params().BlockFunc(func(bg *Group) {
@@ -192,6 +219,9 @@ func (r *ClientRenderer) clientStructFunc(outDir string) Code {
 		if r.HasJSONRPC() || r.HasHTTP() || r.HasSSE() {
 			sg.Line().Id("httpClient").Op("*").Qual(PackageHTTP, "Client")
 		}
+		if r.HasJSONRPC() || r.HasHTTP() {
+			sg.Id("tlsConfig").Op("*").Qual(PackageTLS, "Config")
+		}
 		if r.HasWS() {
 			sg.Line().Id("webSocketDialer").Op("*").Qual(packageWebsocket, "Dialer")
 		}
@@ -217,6 +247,7 @@ func (r *ClientRenderer) clientStructFunc(outDir string) Code {
 			tokenPkg := r.pkgPath(outDir) + "/token"
 			sg.Line().Id("tokenRetry").Index().Qual(tokenPkg, "RetryOption")
 			sg.Id("resourceObtain").Qual(tokenPkg, "ObtainFunc")
+			sg.Id("tokenSrc").Qual(PackageOAuth2, "TokenSource")
 		}
 		if r.hasApp2AppAuth() {
 			tokenPkg := r.pkgPath(outDir) + "/token"

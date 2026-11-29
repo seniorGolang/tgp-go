@@ -87,16 +87,14 @@ func (r *ClientRenderer) varToString(_ctx context.Context, variable *model.Varia
 		stringElements := variable.TypeID == typeString && variable.ElementPointers == 0
 		return converter.BuildSliceCSVExpr(sliceExpr, stringElements, func(_ string, _ string) {})
 	}
-	var expr Code
+	arg := Id(name)
+	for range variable.NumberOfPointers {
+		arg = Op("*").Add(arg)
+	}
 	if variable.TypeID == typeString {
-		expr = Id(name)
-	} else {
-		expr = Qual(PackageFmt, "Sprint").Call(Id(name))
+		return arg
 	}
-	if variable.NumberOfPointers > 0 {
-		expr = Op("*").Add(expr)
-	}
-	return expr
+	return Qual(PackageFmt, "Sprint").Call(arg)
 }
 
 func (r *ClientRenderer) contractNameToLowerCamel(contract *model.Contract) (s string) {

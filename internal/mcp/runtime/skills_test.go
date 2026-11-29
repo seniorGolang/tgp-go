@@ -22,7 +22,7 @@ func TestSkillsExtension(t *testing.T) {
 	checklist := "# Checklist\n"
 	catalog := runtime.NewSkillCatalog()
 	files := map[string][]byte{
-		"skill://code-review/SKILL.md":             []byte(skillMD),
+		"skill://code-review/SKILL.md":                []byte(skillMD),
 		"skill://code-review/references/checklist.md": []byte(checklist),
 	}
 	mimes := map[string]string{

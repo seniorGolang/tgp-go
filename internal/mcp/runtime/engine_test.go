@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"tgp/internal/mcp/runtime"
 )
@@ -275,5 +276,94 @@ func TestDeleteClosesSession(t *testing.T) {
 	handler.ServeHTTP(unknownRec, unknown)
 	if unknownRec.Code != http.StatusNotFound {
 		t.Fatalf("неизвестная сессия: status=%d", unknownRec.Code)
+	}
+}
+
+type captureEmitter struct {
+	messages []runtime.Message
+}
+
+func (e *captureEmitter) Notify(msg runtime.Message) (err error) {
+
+	e.messages = append(e.messages, msg)
+	return nil
+}
+
+func (e *captureEmitter) Result(msg runtime.Message) (err error) {
+
+	e.messages = append(e.messages, msg)
+	return nil
+}
+
+func (e *captureEmitter) Close() (err error) {
+
+	return nil
+}
+
+// TestHandleNotificationsSilent — на нотификации не отвечают ни результатом, ни ошибкой.
+func TestHandleNotificationsSilent(t *testing.T) {
+
+	server := runtime.NewEngine(runtime.Implementation{Name: "demo", Version: "1.0.0"})
+	for _, method := range []string{"notifications/initialized", "notifications/roots/list_changed", "notifications/unknown"} {
+		var msg runtime.Message
+		var decodeErr error
+		if msg, decodeErr = runtime.DecodeMessage([]byte(`{"jsonrpc":"2.0","method":"` + method + `"}`)); decodeErr != nil {
+			t.Fatalf("decode %s: %v", method, decodeErr)
+		}
+		var emitter captureEmitter
+		var handleErr error
+		if handleErr = server.Handle(context.Background(), msg, &emitter); handleErr != nil {
+			t.Fatalf("handle %s: %v", method, handleErr)
+		}
+		if len(emitter.messages) != 0 {
+			t.Fatalf("%s: нотификация не должна получать ответ, получено %v", method, emitter.messages)
+		}
+	}
+}
+
+// TestHandleCancelledNotification — notifications/cancelled отменяет запрос и остаётся без ответа.
+func TestHandleCancelledNotification(t *testing.T) {
+
+	server := runtime.NewEngine(runtime.Implementation{Name: "demo", Version: "1.0.0"})
+	cancelled := make(chan struct{})
+	server.Cancels.Track(json.RawMessage(`7`), func() { close(cancelled) })
+	var msg runtime.Message
+	var decodeErr error
+	if msg, decodeErr = runtime.DecodeMessage([]byte(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}`)); decodeErr != nil {
+		t.Fatalf("decode: %v", decodeErr)
+	}
+	var emitter captureEmitter
+	var handleErr error
+	if handleErr = server.Handle(context.Background(), msg, &emitter); handleErr != nil {
+		t.Fatalf("handle: %v", handleErr)
+	}
+	select {
+	case <-cancelled:
+	case <-time.After(time.Second):
+		t.Fatal("запрос не отменён")
+	}
+	if len(emitter.messages) != 0 {
+		t.Fatalf("отмена не должна получать ответ, получено %v", emitter.messages)
+	}
+}
+
+// TestHTTPNotificationAccepted — HTTP отвечает 202 без тела на любую нотификацию.
+func TestHTTPNotificationAccepted(t *testing.T) {
+
+	server := runtime.NewEngine(runtime.Implementation{Name: "demo", Version: "1.0.0"})
+	for _, payload := range []string{
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","method":"notifications/roots/list_changed"}`,
+	} {
+		req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader([]byte(payload)))
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		rec := httptest.NewRecorder()
+		server.Handler().ServeHTTP(rec, req)
+		if rec.Code != http.StatusAccepted {
+			t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		if rec.Body.Len() != 0 {
+			t.Fatalf("нотификация не должна получать ответ, body=%s", rec.Body.String())
+		}
 	}
 }

@@ -178,7 +178,7 @@ func (r *transportRenderer) serverNewFunc() (c Code) {
 					Id("ReadBufferSize"):               Id("defaultReadBufferSize"),
 					Id("WriteBufferSize"):              Id("defaultWriteBufferSize"),
 					Id("TrustProxy"):                   True(),
-					Id("TrustProxyConfig"):             Qual(PackageFiber, "TrustProxyConfig").Values(Dict{
+					Id("TrustProxyConfig"): Qual(PackageFiber, "TrustProxyConfig").Values(Dict{
 						Id("Private"):  True(),
 						Id("Loopback"): True(),
 					}),

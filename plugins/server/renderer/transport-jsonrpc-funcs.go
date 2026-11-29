@@ -379,6 +379,7 @@ func (r *transportRenderer) makeErrorResponseJSONRPCFunc() (c Code) {
 			bg.Id("responseID").Op(":=").Id("id")
 			bg.If(Id("code").Op("==").Id("internalError")).Block(
 				Id("msg").Op("=").Lit("internal error"),
+				Id("data").Op("=").Nil(),
 			)
 			bg.If(Id("responseID").Op("==").Nil()).Block(
 				Id("responseID").Op("=").Qual(jsonPkg, "RawMessage").Call(Lit("null")),

@@ -17,8 +17,8 @@ const (
 	MCPKindSkillGet      = "skill-get"
 	MCPKindDirectory     = "directory"
 
-	MCPProtocolVersion = "2026-07-28"
-	MCPDefaultPath     = "/mcp"
+	MCPProtocolVersion   = "2026-07-28"
+	MCPDefaultPath       = "/mcp"
 	MCPCacheScopePublic  = "public"
 	MCPCacheScopePrivate = "private"
 	MCPContentBoth       = "both"

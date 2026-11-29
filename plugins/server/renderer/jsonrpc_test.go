@@ -67,6 +67,9 @@ func TestRenderJsonRPC_ServiceBatchUsesScopedMethodMap(t *testing.T) {
 	if !strings.Contains(source, "http.srv.doBatch(") {
 		t.Fatalf("expected srv.doBatch for batch request, got:\n%s", source)
 	}
+	if !strings.Contains(source, `makeErrorResponseJsonRPC(requestBase.ID, code, err.Error(), err)`) {
+		t.Fatalf("method error must be passed as-is into data, got:\n%s", source)
+	}
 	if !strings.Contains(source, "stream.DecodeEnvelope[baseJSONRPC](") {
 		t.Fatalf("expected stream.DecodeEnvelope for batch body, got:\n%s", source)
 	}
@@ -184,6 +187,9 @@ func TestRenderTransportJsonRPC_SnapshotsOverlayWithoutGetter(t *testing.T) {
 	}
 	if strings.Contains(source[doBatchStart:], "remaining := expectedCount") {
 		t.Fatal("doBatch must wait for workers instead of timeout collectLoop")
+	}
+	if !strings.Contains(source, "data = nil") {
+		t.Fatalf("internal error must mask data alongside message:\n%s", source)
 	}
 	if !strings.Contains(source, "func sendJSONRPCResponse(") {
 		t.Fatalf("expected sendJSONRPCResponse helper:\n%s", source)

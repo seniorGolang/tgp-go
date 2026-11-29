@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"tgp/internal/model"
 	"tgp/internal/tags"
@@ -975,4 +976,143 @@ func mustRead(t *testing.T, path string) (content string) {
 		t.Fatal(err)
 	}
 	return string(data)
+}
+
+func TestTokenPackage_FetchTokenCtxAndMetadataPin(t *testing.T) {
+
+	root := t.TempDir()
+	dir := filepath.Join(root, "client")
+	project := &model.Project{
+		ModulePath: "example.com/app",
+		Annotations: tags.DocTags{
+			"security": "http:bearer:JWT|jwks=/jwks/{sub}/.well-known/keys,oauth2:tokenExchange,oauth2:clientCredentials:jwt-bearer",
+		},
+		Contracts: []*model.Contract{{
+			Name: "API",
+			Annotations: tags.DocTags{
+				model.TagServerHTTP: "",
+			},
+			Methods: []*model.Method{{
+				Name: "Ping",
+				Annotations: tags.DocTags{
+					model.TagHTTPMethod: "GET",
+					model.TagHTTPPath:   "/ping",
+				},
+			}},
+		}},
+	}
+	renderer := NewClientRenderer(project, dir, project.ModulePath, "client")
+	if err := renderer.RenderToken(); err != nil {
+		t.Fatal(err)
+	}
+
+	foreign := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"resource":"http://stolen","audience":"stolen-aud"}`))
+	}))
+	t.Cleanup(foreign.Close)
+
+	slowStarted := make(chan struct{})
+	mux := http.NewServeMux()
+	mux.HandleFunc("/slow-token", func(w http.ResponseWriter, _ *http.Request) {
+		close(slowStarted)
+		time.Sleep(3 * time.Second)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"token_type":"Bearer","access_token":"slow-token"}`))
+	})
+	mux.HandleFunc("/meta", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"resource":"http://resource","audience":"aud-1"}`))
+	})
+	mux.HandleFunc("/meta-foreign", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, foreign.URL+"/stolen", http.StatusFound)
+	})
+	mux.HandleFunc("/meta-same", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/meta", http.StatusFound)
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	goMod := "module example.com/app\n\ngo 1.26\n\n" +
+		"require (\n" +
+		"\tgithub.com/golang-jwt/jwt/v5 v5.3.0\n" +
+		"\tgithub.com/google/uuid v1.6.0\n" +
+		"\tgolang.org/x/oauth2 v0.30.0\n" +
+		")\n"
+	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte(goMod), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pkcs8, err := x509.MarshalPKCS8PrivateKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pemKey := string(pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8}))
+
+	testSrc := `package token_test
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"golang.org/x/oauth2"
+
+	"example.com/app/client/token"
+)
+
+const pemKey = ` + "`" + pemKey + "`" + `
+
+func TestFetchTokenHonorsContext(t *testing.T) {
+	src, err := token.JWTBearer("` + server.URL + `/slow-token", token.Assertion{
+		Subject:    "caller-1",
+		KeyID:      "key-1",
+		PrivateKey: pemKey,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctxSource, ok := src.(interface {
+		TokenContext(ctx context.Context) (*oauth2.Token, error)
+	})
+	if !ok {
+		t.Fatal("token source must expose TokenContext")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	if _, err = ctxSource.TokenContext(ctx); err == nil {
+		t.Fatal("зависший token-endpoint должен вернуть ошибку по отмене ctx")
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("TokenContext не должен ждать дольше ctx: %v", elapsed)
+	}
+}
+
+func TestFetchMetadataRedirectPin(t *testing.T) {
+	// Смена host в редиректе не проследуется: ответ последнего перехода.
+	if _, err := token.FetchMetadata(context.Background(), "` + server.URL + `/meta-foreign", nil); err == nil {
+		t.Fatal("редирект на чужой хост должен отклоняться")
+	}
+	// Тот же host — проследуется.
+	if _, err := token.FetchMetadata(context.Background(), "` + server.URL + `/meta-same", nil); err != nil {
+		t.Fatalf("редирект в пределах origin должен проследоваться: %v", err)
+	}
+}
+`
+	if err := os.WriteFile(filepath.Join(dir, "token", "pin_test.go"), []byte(testSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_ = slowStarted
+
+	cmd := exec.Command("go", "test", "-mod=mod", "-run", "TestFetchTokenHonorsContext|TestFetchMetadataRedirectPin", "./client/token/")
+	cmd.Dir = root
+	cmd.Env = append(os.Environ(), "GO111MODULE=on")
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("go test token pin: %v\n%s", err, out)
+	}
 }

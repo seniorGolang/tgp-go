@@ -4,6 +4,7 @@ package renderer
 
 const (
 	PackageOS             = "os"
+	PackageNet            = "net"
 	PackageIO             = "io"
 	PackageFmt            = "fmt"
 	PackageTLS            = "crypto/tls"

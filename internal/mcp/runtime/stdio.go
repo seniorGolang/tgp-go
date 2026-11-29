@@ -5,16 +5,21 @@ package runtime
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
 	"io"
 	"sync"
 )
 
-// ServeStdio обслуживает newline-delimited JSON-RPC на stdin/stdout.
-// Requests обрабатываются параллельно, чтобы notifications/cancelled могли
-// отменять in-flight вызовы по спецификации 2026-07-28.
+const maxStdioLine = 1 << 20
+
 func (s *Engine) ServeStdio(ctx context.Context, stdin io.Reader, stdout io.Writer) (err error) {
 
-	reader := bufio.NewReader(stdin)
+	scope := newConnScope()
+	ctx = WithConnScope(ctx, scope)
+	scanner := bufio.NewScanner(stdin)
+	scanner.Buffer(make([]byte, 0, 64*1024), maxStdioLine)
 	var writeMu sync.Mutex
 	write := func(msg Message) error {
 		writeMu.Lock()
@@ -28,50 +33,92 @@ func (s *Engine) ServeStdio(ctx context.Context, stdin io.Reader, stdout io.Writ
 		}
 		return nil
 	}
+
+	inbox := make(chan Message, 32)
+	scanDone := make(chan error, 1)
+	go func() {
+		for scanner.Scan() {
+			select {
+			case <-ctx.Done():
+				scanDone <- nil
+				return
+			default:
+			}
+			payload := trimNewline(scanner.Bytes())
+			if len(payload) == 0 {
+				continue
+			}
+			var msg Message
+			var decodeErr error
+			if msg, decodeErr = DecodeMessage(payload); decodeErr != nil {
+				_ = write(NewErrorMessage(nil, ErrorInvalidRequest, decodeErr.Error(), nil))
+			} else if msg.IsNotification() {
+				_ = s.Handle(ctx, msg, discardEmitter{})
+			} else {
+				select {
+				case inbox <- msg:
+				case <-ctx.Done():
+					scanDone <- nil
+					return
+				}
+			}
+		}
+		scanDone <- scanner.Err()
+	}()
 	var workers sync.WaitGroup
 	defer workers.Wait()
+	spawn := func(msg Message) {
+		workers.Add(1)
+		go func(msg Message) {
+			defer workers.Done()
+			emitter := &stdioEmitter{write: write}
+			if handleErr := s.Handle(ctx, msg, emitter); handleErr != nil {
+				if protocol, ok := AsProtocolError(handleErr); ok {
+					_ = write(NewErrorMessage(msg.ID, protocol.Code, protocol.Message, protocol.Data))
+				} else {
+					_ = write(NewErrorMessage(msg.ID, ErrorInternal, handleErr.Error(), nil))
+				}
+			}
+		}(msg)
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			err = ctx.Err()
 			return
-		default:
-		}
-		var line []byte
-		var readErr error
-		if line, readErr = reader.ReadBytes('\n'); len(line) > 0 {
-			payload := trimNewline(line)
-			if len(payload) > 0 {
-				var msg Message
-				var decodeErr error
-				if msg, decodeErr = DecodeMessage(payload); decodeErr != nil {
-					_ = write(NewErrorMessage(nil, ErrorInvalidRequest, decodeErr.Error(), nil))
-				} else if msg.IsNotification() {
-					_ = s.Handle(ctx, msg, discardEmitter{}) // нотификации никогда не получают ответа
-				} else {
-					workers.Add(1)
-					go func(msg Message) {
-						defer workers.Done()
-						emitter := &stdioEmitter{write: write}
-						if handleErr := s.Handle(ctx, msg, emitter); handleErr != nil {
-							if protocol, ok := AsProtocolError(handleErr); ok {
-								_ = write(NewErrorMessage(msg.ID, protocol.Code, protocol.Message, protocol.Data))
-							} else {
-								_ = write(NewErrorMessage(msg.ID, ErrorInternal, handleErr.Error(), nil))
-							}
-						}
-					}(msg)
+		case msg := <-inbox:
+			spawn(msg)
+		case scanErr := <-scanDone:
+
+			for {
+				select {
+				case msg := <-inbox:
+					spawn(msg)
+					continue
+				default:
 				}
+				break
 			}
-		}
-		if readErr != nil {
-			if readErr == io.EOF {
+			if scanErr == nil {
 				return nil
 			}
-			err = readErr
+			if errors.Is(scanErr, bufio.ErrTooLong) {
+
+				_ = write(NewErrorMessage(nil, ErrorInvalidRequest, "line exceeds 1 MiB", nil))
+			}
+			err = scanErr
 			return
 		}
 	}
+}
+
+func newConnScope() (scope string) {
+
+	raw := make([]byte, 8)
+	if _, randErr := rand.Read(raw); randErr != nil {
+		return "stdio"
+	}
+	return hex.EncodeToString(raw)
 }
 
 type stdioEmitter struct {

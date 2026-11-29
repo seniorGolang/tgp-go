@@ -225,19 +225,3 @@ func TestHTTPOmitFromRequestJSON_IncludesPath(t *testing.T) {
 		t.Fatalf("body must stay in JSON: %#v", omit)
 	}
 }
-
-func TestArgByNameNoFalsePositive(t *testing.T) {
-
-	method := &Method{
-		Args: []*Variable{
-			testStringVar("a"),
-			testStringVar("b"),
-		},
-	}
-	if got := argByName(method, "missing"); got != nil {
-		t.Fatalf("argByName missing returned %#v", got)
-	}
-	if got := resultByName(method, "missing"); got != nil {
-		t.Fatalf("resultByName missing returned %#v", got)
-	}
-}

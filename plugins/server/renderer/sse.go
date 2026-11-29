@@ -22,7 +22,7 @@ func (r *contractRenderer) RenderSSE() (err error) {
 	srcFile.ImportName(PackageTime, "time")
 	srcFile.ImportName(PackageErrors, "errors")
 	srcFile.ImportName(PackageFiber, "fiber")
-	if model.IsAnnotationSet(r.project, r.contract, nil, nil, TagTrace) {
+	if r.hasTrace() {
 		srcFile.ImportName(PackageTrace, "trace")
 	}
 	srcFile.ImportName(r.pkgPath(r.outDir)+"/stream", "stream")
@@ -42,7 +42,6 @@ func (r *contractRenderer) sseHandler(srcFile *GoFile, typeGen *types.Generator,
 	outResult, element, _ := model.MethodStreamOutChan(r.project, method)
 	needsServerRef := model.IsAnnotationSet(r.project, r.contract, nil, nil, model.TagServerJSONRPC) ||
 		model.ContractHasSSE(r.project, r.contract)
-	withTrace := model.IsAnnotationSet(r.project, r.contract, nil, nil, TagTrace)
 	fiberErr := func(_arg, _header string) []Code {
 		return []Code{
 			Return(Qual(PackageFiber, "NewError").Call(Qual(PackageFiber, "StatusBadRequest"), Lit("http value could not be decoded: ").Op("+").Err().Dot("Error").Call())),
@@ -69,14 +68,16 @@ func (r *contractRenderer) sseHandler(srcFile *GoFile, typeGen *types.Generator,
 				)
 			}
 			bg.Var().Id("requestBase").Qual(streamPath, "Message")
-			bg.If(Id(VarNameFtx).Dot("Request").Call().Dot("Header").Dot("ContentLength").Call().Op("!=").Lit(0)).Block(
-				If(Err().Op("=").Qual(PackageStdJSON, "NewDecoder").Call(Id("decodeBodyReader").Call(Id(VarNameFtx))).Dot("Decode").Call(Op("&").Id("requestBase")).Op(";").Err().Op("!=").Nil()).BlockFunc(func(ig *Group) {
-					ig.If(Qual(PackageErrors, "Is").Call(Err(), Id("errBodyTooLarge"))).Block(
+			// Декодируем тело при CL > 0 и при CL == -1 (chunked/неизвестный);
+			// io.EOF на пустом потоке — пустой requestBase, а не ошибка.
+			bg.If(List(Id("contentLength")).Op(":=").Id(VarNameFtx).Dot("Request").Call().Dot("Header").Dot("ContentLength").Call().Op(";").Id("contentLength").Op(">").Lit(0).Op("||").Id("contentLength").Op("==").Lit(-1)).BlockFunc(func(ig *Group) {
+				ig.If(Err().Op("=").Qual(PackageStdJSON, "NewDecoder").Call(Id("decodeBodyReader").Call(Id(VarNameFtx))).Dot("Decode").Call(Op("&").Id("requestBase")).Op(";").Err().Op("!=").Nil().Op("&&").Op("!").Qual(PackageErrors, "Is").Call(Err(), Qual("io", "EOF"))).BlockFunc(func(eg *Group) {
+					eg.If(Qual(PackageErrors, "Is").Call(Err(), Id("errBodyTooLarge"))).Block(
 						Return(Qual(PackageFiber, "NewError").Call(Qual(PackageFiber, "StatusRequestEntityTooLarge"), Lit("request body too large"))),
 					)
-					ig.Return(Qual(PackageFiber, "NewError").Call(Qual(PackageFiber, "StatusBadRequest"), Lit("invalid stream request: ").Op("+").Err().Dot("Error").Call()))
-				}),
-			)
+					eg.Return(Qual(PackageFiber, "NewError").Call(Qual(PackageFiber, "StatusBadRequest"), Lit("invalid stream request: ").Op("+").Err().Dot("Error").Call()))
+				})
+			})
 			bg.Var().Id("request").Id(requestStructName(r.contract.Name, method.Name))
 			bg.If(Len(Id("requestBase").Dot("Params")).Op(">").Lit(0)).Block(
 				If(Err().Op("=").Qual(PackageStdJSON, "Unmarshal").Call(Id("requestBase").Dot("Params"), Op("&").Id("request")).Op(";").Err().Op("!=").Nil()).Block(
@@ -111,7 +112,10 @@ func (r *contractRenderer) sseHandler(srcFile *GoFile, typeGen *types.Generator,
 					wg.Var().Id("writeErr").Error()
 					wg.List(Id("streamCtx"), Id("cancel")).Op(":=").Qual(PackageContext, "WithCancel").Call(Id("parentCtx"))
 					wg.Defer().Id("cancel").Call()
-					if withTrace {
+					// Спан создаёт серверный tracer-middleware и живёт дольше
+					// middleware: завершает его body-stream-writer (вне
+					// трассировки SpanFromContext возвращает noop).
+					if r.hasTrace() {
 						wg.Defer().Qual(PackageTrace, "SpanFromContext").Call(Id("streamCtx")).Dot("End").Call()
 					}
 					if needsServerRef {
@@ -130,10 +134,11 @@ func (r *contractRenderer) sseHandler(srcFile *GoFile, typeGen *types.Generator,
 						)
 					}
 					wg.Id("beforeWrite").Op(":=").Func().Params().Params(Id("deadlineErr").Error()).Block(
-						If(Id("http").Dot("srv").Op("==").Nil().Op("||").Id("http").Dot("srv").Dot("streamWriteTimeout").Op("<=").Lit(0)).Block(
+						If(Id("http").Dot("srv").Op("==").Nil()).Block(
 							Return(),
 						),
-						Return(Id("conn").Dot("SetWriteDeadline").Call(Qual(PackageTime, "Now").Call().Dot("Add").Call(Id("http").Dot("srv").Dot("streamWriteTimeout")))),
+						Id("deadlineErr").Op("=").Id("conn").Dot("SetWriteDeadline").Call(Qual(PackageTime, "Now").Call().Dot("Add").Call(Id("http").Dot("srv").Dot("effectiveStreamWriteTimeout").Call())),
+						Return(),
 					)
 					wg.Defer().Func().Params().Block(
 						If(Id("recovered").Op(":=").Recover().Op(";").Id("recovered").Op("!=").Nil()).Block(
@@ -159,7 +164,7 @@ func (r *contractRenderer) sseHandler(srcFile *GoFile, typeGen *types.Generator,
 							lg.Id("response").Dot(r.responseStructFieldName(method, variable))
 						}
 						lg.Id("writeErr")
-					}).Op("=").Id("http").Dot("svc").Dot(method.Name).CallFunc(func(cg *Group) {
+					}).Op("=").Id("http").Dot("svc").Dot(toLowerCamel(method.Name)).CallFunc(func(cg *Group) {
 						cg.Id("streamCtx")
 						for _, arg := range argsWithoutContext(method) {
 							if model.TypeRefIsChan(r.project, &arg.TypeRef) {
@@ -184,18 +189,25 @@ func (r *contractRenderer) sseHandler(srcFile *GoFile, typeGen *types.Generator,
 								Id("beforeWrite"),
 							).Op(";").Id("writeErr").Op("!=").Nil()).Block(Return())
 					} else {
-						wg.Var().Id("final").Qual(PackageStdJSON, "RawMessage")
-						wg.If(List(Id("final"), Id("writeErr")).Op("=").Qual(streamPath, "MarshalResult").Call(Id("response")).Op(";").Id("writeErr").Op("!=").Nil()).Block(
+						// Ack: результат подписки доставляется data-строкой до начала
+						// потока, чтобы клиент получил non-chan результаты синхронно.
+						wg.Var().Id("ackResult").Qual(PackageStdJSON, "RawMessage")
+						wg.If(List(Id("ackResult"), Id("writeErr")).Op("=").Qual(streamPath, "MarshalResult").Call(Id("response")).Op(";").Id("writeErr").Op("!=").Nil()).Block(
 							Id("_").Op("=").Qual(streamPath, "WriteSSEError").Call(Id("writer"), Id("requestBase").Dot("ID"), Id("writeErr"), Id("beforeWrite")),
 							Return(),
 						)
+						wg.If(Id("writeErr").Op("=").Qual(streamPath, "WriteSSEBuf").Call(
+							Id("writer"),
+							Qual(streamPath, "Message").Values(Dict{Id("ID"): Id("requestBase").Dot("ID"), Id("Result"): Id("ackResult")}),
+							Id("beforeWrite"),
+						).Op(";").Id("writeErr").Op("!=").Nil()).Block(Return())
 						wg.If(Id("writeErr").Op("=").Qual(streamPath, "PumpSSEServerStreamTyped").Types(typeGen.FieldTypeFromTypeRef(element, false)).
 							Call(
 								Id("streamCtx"),
 								Id("writer"),
 								Id("requestBase").Dot("ID"),
 								Id(outResult.Name),
-								Id("final"),
+								Qual(streamPath, "EmptyResult").Call(),
 								Id("heartbeat"),
 								Id("beforeWrite"),
 							).Op(";").Id("writeErr").Op("!=").Nil()).Block(Return())

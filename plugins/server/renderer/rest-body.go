@@ -7,6 +7,17 @@ import (
 	"tgp/internal/model"
 )
 
+// sendBadRequestOnDecodeError — колбэк декодеров запроса: причина — только в
+// лог, клиенту — фиксированное тело 400 через sendBadRequest.
+func (r *contractRenderer) sendBadRequestOnDecodeError() (onErr func(_arg, _header string) []Code) {
+
+	return func(_arg, _header string) []Code {
+		return []Code{
+			Return().Id("sendBadRequest").Call(Id(VarNameFtx), Id("clientID"), Err()),
+		}
+	}
+}
+
 func (r *contractRenderer) httpServeRequestBodyDecode(bg *Group, jsonPkg string, method *model.Method, reqKind string) {
 
 	allowEmpty := model.HTTPAllowsEmptyRequestBody(r.project, r.contract, method)
@@ -14,19 +25,24 @@ func (r *contractRenderer) httpServeRequestBodyDecode(bg *Group, jsonPkg string,
 	writeBadRequest := func(ig *Group) {
 
 		ig.If(Qual(PackageErrors, "Is").Call(Err(), Id("errBodyTooLarge"))).Block(
-			If(List(Id("server"), Id("ok")).Op(":=").Id(VarNameFtx).Dot("Locals").Call(Lit("server")).Assert(Op("*").Id("Server")).Op(";").Id("ok").Op("&&").Id("server").Dot("metrics").Op("!=").Nil()).Block(
-				Id("server").Dot("metrics").Dot("ErrorResponsesTotal").Dot("WithLabelValues").Call(Lit("rest"), Lit("413"), Id("clientID")).Dot("Inc").Call(),
-			),
+			Id("countErrorResponse").Call(Id(VarNameFtx), Id("clientID"), Lit("rest"), Qual(PackageFiber, "StatusRequestEntityTooLarge")),
 			Id(VarNameFtx).Dot("Response").Call().Dot("SetStatusCode").Call(Qual(PackageFiber, "StatusRequestEntityTooLarge")),
 			List(Id("_"), Err()).Op("=").Id(VarNameFtx).Dot("WriteString").Call(Lit("request body too large")),
 			Return(),
 		)
-		ig.If(List(Id("server"), Id("ok")).Op(":=").Id(VarNameFtx).Dot("Locals").Call(Lit("server")).Assert(Op("*").Id("Server")).Op(";").Id("ok").Op("&&").Id("server").Dot("metrics").Op("!=").Nil()).Block(
-			Id("server").Dot("metrics").Dot("ErrorResponsesTotal").Dot("WithLabelValues").Call(Lit("rest"), Lit("400"), Id("clientID")).Dot("Inc").Call(),
+		ig.Return().Id("sendBadRequest").Call(Id(VarNameFtx), Id("clientID"), Err())
+	}
+
+	// requestContentType задан явно — несоответствие media type отклоняется (415).
+	if reqKind != content.KindJSON {
+		bg.If(Op("!").Id("contentTypeIs").CallFunc(func(cg *Group) {
+			cg.Id(VarNameFtx)
+			for _, mime := range content.MIMEs(reqKind) {
+				cg.Lit(mime)
+			}
+		})).Block(
+			Return().Id("sendUnsupportedMediaType").Call(Id(VarNameFtx), Id("clientID")),
 		)
-		ig.Id(VarNameFtx).Dot("Response").Call().Dot("SetStatusCode").Call(Qual(PackageFiber, "StatusBadRequest"))
-		ig.List(Id("_"), Err()).Op("=").Id(VarNameFtx).Dot("WriteString").Call(Lit("request body could not be decoded: ").Op("+").Err().Dot("Error").Call())
-		ig.Return()
 	}
 
 	switch reqKind {
@@ -57,17 +73,20 @@ func (r *contractRenderer) httpServeRequestBodyDecode(bg *Group, jsonPkg string,
 	}
 }
 
-func (r *contractRenderer) httpServeResponseEncode(method *model.Method, resKind string, responseVar string, inlineValue bool) Code {
+func (r *contractRenderer) httpServeResponseEncode(grp *Group, method *model.Method, resKind string, responseVar string, inlineValue bool) {
 
 	srvctxPkgPath := r.pkgPath(r.outDir) + "/srvctx"
+	// writeErrBody — тело обработки ошибки записи: операторы добавляются прямо
+	// в группу вызова, без обёрток if/блоков (T-17).
+	writeErrBody := func(ig *Group) {
+		ig.If(Id("logger").Op(":=").Qual(srvctxPkgPath, "FromCtx").Types(Op("*").Qual(PackageSlog, "Logger")).Call(Id(VarNameFtx).Dot("Context").Call()).Op(";").Id("logger").Op("!=").Nil()).Block(
+			Id("logger").Dot("Error").Call(Lit("response encode error"), Qual(PackageSlog, "Any").Call(Lit("error"), Err())),
+		)
+		ig.Id(VarNameFtx).Dot("Status").Call(Qual(PackageFiber, "StatusInternalServerError"))
+		ig.Return(Err())
+	}
 	writeErr := func() *Statement {
-		return If(Err().Op("!=").Nil()).BlockFunc(func(ig *Group) {
-			ig.If(Id("logger").Op(":=").Qual(srvctxPkgPath, "FromCtx").Types(Op("*").Qual(PackageSlog, "Logger")).Call(Id(VarNameFtx).Dot("Context").Call()).Op(";").Id("logger").Op("!=").Nil()).Block(
-				Id("logger").Dot("Error").Call(Lit("response encode error"), Qual(PackageSlog, "Any").Call(Lit("error"), Err())),
-			)
-			ig.Id(VarNameFtx).Dot("Status").Call(Qual(PackageFiber, "StatusInternalServerError"))
-			ig.Return(Err())
-		})
+		return If(Err().Op("!=").Nil()).BlockFunc(writeErrBody)
 	}
 
 	bodyWriter := Id(VarNameFtx).Dot("Response").Call().Dot("BodyWriter").Call()
@@ -80,45 +99,30 @@ func (r *contractRenderer) httpServeResponseEncode(method *model.Method, resKind
 
 	switch resKind {
 	case content.KindForm:
-		return r.httpServeResponseEncodeForm(method, bodyWriter, responseVar, respArg, inlineValue, writeErr)
+		r.httpServeResponseEncodeForm(grp, method, bodyWriter, responseVar, respArg, inlineValue, writeErr)
+		return
 	case content.KindXML:
-		return BlockFunc(func(bg *Group) {
-			bg.Id(VarNameFtx).Dot("Response").Call().Dot("Header").Dot("SetContentType").Call(Lit(content.CanonicalMIME(content.KindXML)))
-			bg.If(Err().Op("=").Qual(PackageXML, "NewEncoder").Call(bodyWriter).Dot("Encode").Call(respArg).Op(";").Err().Op("!=").Nil()).BlockFunc(func(ig *Group) {
-				ig.Add(writeErr())
-			})
-			bg.Return(Nil())
-		})
+		grp.Id(VarNameFtx).Dot("Response").Call().Dot("Header").Dot("SetContentType").Call(Lit(content.CanonicalMIME(content.KindXML)))
+		grp.If(Err().Op("=").Qual(PackageXML, "NewEncoder").Call(bodyWriter).Dot("Encode").Call(respArg).Op(";").Err().Op("!=").Nil()).BlockFunc(writeErrBody)
+		grp.Return(Nil())
 	case content.KindMsgpack:
-		return BlockFunc(func(bg *Group) {
-			bg.Id(VarNameFtx).Dot("Response").Call().Dot("Header").Dot("SetContentType").Call(Lit(content.CanonicalMIME(content.KindMsgpack)))
-			bg.If(Err().Op("=").Qual(PackageMsgpack, "NewEncoder").Call(bodyWriter).Dot("Encode").Call(respArg).Op(";").Err().Op("!=").Nil()).BlockFunc(func(ig *Group) {
-				ig.Add(writeErr())
-			})
-			bg.Return(Nil())
-		})
+		grp.Id(VarNameFtx).Dot("Response").Call().Dot("Header").Dot("SetContentType").Call(Lit(content.CanonicalMIME(content.KindMsgpack)))
+		grp.If(Err().Op("=").Qual(PackageMsgpack, "NewEncoder").Call(bodyWriter).Dot("Encode").Call(respArg).Op(";").Err().Op("!=").Nil()).BlockFunc(writeErrBody)
+		grp.Return(Nil())
 	case content.KindCBOR:
-		return BlockFunc(func(bg *Group) {
-			bg.Id(VarNameFtx).Dot("Response").Call().Dot("Header").Dot("SetContentType").Call(Lit(content.CanonicalMIME(content.KindCBOR)))
-			bg.If(Err().Op("=").Qual(PackageCBOR, "NewEncoder").Call(bodyWriter).Dot("Encode").Call(respArg).Op(";").Err().Op("!=").Nil()).BlockFunc(func(ig *Group) {
-				ig.Add(writeErr())
-			})
-			bg.Return(Nil())
-		})
+		grp.Id(VarNameFtx).Dot("Response").Call().Dot("Header").Dot("SetContentType").Call(Lit(content.CanonicalMIME(content.KindCBOR)))
+		grp.If(Err().Op("=").Qual(PackageCBOR, "NewEncoder").Call(bodyWriter).Dot("Encode").Call(respArg).Op(";").Err().Op("!=").Nil()).BlockFunc(writeErrBody)
+		grp.Return(Nil())
 	case content.KindYAML:
-		return BlockFunc(func(bg *Group) {
-			bg.Id(VarNameFtx).Dot("Response").Call().Dot("Header").Dot("SetContentType").Call(Lit(content.CanonicalMIME(content.KindYAML)))
-			bg.If(Err().Op("=").Qual(PackageYAML, "NewEncoder").Call(bodyWriter).Dot("Encode").Call(respArg).Op(";").Err().Op("!=").Nil()).BlockFunc(func(ig *Group) {
-				ig.Add(writeErr())
-			})
-			bg.Return(Nil())
-		})
+		grp.Id(VarNameFtx).Dot("Response").Call().Dot("Header").Dot("SetContentType").Call(Lit(content.CanonicalMIME(content.KindYAML)))
+		grp.If(Err().Op("=").Qual(PackageYAML, "NewEncoder").Call(bodyWriter).Dot("Encode").Call(respArg).Op(";").Err().Op("!=").Nil()).BlockFunc(writeErrBody)
+		grp.Return(Nil())
 	default:
-		return Return(Id("sendResponse").Call(Id(VarNameFtx), respArg))
+		grp.Return(Id("sendResponse").Call(Id(VarNameFtx), respArg))
 	}
 }
 
-func (r *contractRenderer) httpServeResponseEncodeForm(method *model.Method, bodyWriter Code, responseVar string, respArg Code, inlineValue bool, writeErr func() *Statement) Code {
+func (r *contractRenderer) httpServeResponseEncodeForm(grp *Group, method *model.Method, bodyWriter Code, responseVar string, respArg Code, inlineValue bool, writeErr func() *Statement) {
 
 	fields := r.fieldsResult(method)
 	formKey := func(f exchangeField) string {
@@ -128,21 +132,19 @@ func (r *contractRenderer) httpServeResponseEncodeForm(method *model.Method, bod
 		return toLowerCamel(f.name)
 	}
 
-	return BlockFunc(func(bg *Group) {
-		bg.Id(VarNameFtx).Dot("Response").Call().Dot("Header").Dot("SetContentType").Call(Lit(content.CanonicalMIME(content.KindForm)))
-		bg.Id("v").Op(":=").Make(Qual(PackageURL, "Values"))
-		for _, f := range fields {
-			key := formKey(f)
-			var value Code
-			if inlineValue && len(fields) == 1 {
-				value = respArg
-			} else {
-				value = Id(responseVar).Dot(toCamel(f.name))
-			}
-			bg.Id("v").Dot("Set").Call(Lit(key), Qual(PackageFmt, "Sprint").Call(value))
+	grp.Id(VarNameFtx).Dot("Response").Call().Dot("Header").Dot("SetContentType").Call(Lit(content.CanonicalMIME(content.KindForm)))
+	grp.Id("v").Op(":=").Make(Qual(PackageURL, "Values"))
+	for _, f := range fields {
+		key := formKey(f)
+		var value Code
+		if inlineValue && len(fields) == 1 {
+			value = respArg
+		} else {
+			value = Id(responseVar).Dot(toCamel(f.name))
 		}
-		bg.List(Id("_"), Err()).Op("=").Qual("io", "WriteString").Call(bodyWriter, Id("v").Dot("Encode").Call())
-		bg.Add(writeErr())
-		bg.Return(Nil())
-	})
+		grp.Id("v").Dot("Set").Call(Lit(key), Qual(PackageFmt, "Sprint").Call(value))
+	}
+	grp.List(Id("_"), Err()).Op("=").Qual("io", "WriteString").Call(bodyWriter, Id("v").Dot("Encode").Call())
+	grp.Add(writeErr())
+	grp.Return(Nil())
 }

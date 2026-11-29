@@ -7,9 +7,9 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"time"
 )
 
-// SubscriptionFilter — filter из subscriptions/listen.
 type SubscriptionFilter struct {
 	ToolsListChanged      bool     `json:"toolsListChanged,omitempty"`
 	PromptsListChanged    bool     `json:"promptsListChanged,omitempty"`
@@ -18,48 +18,42 @@ type SubscriptionFilter struct {
 	TaskSubscriptions     []string `json:"taskSubscriptions,omitempty"`
 }
 
-// Subscription — активная подписка.
 type Subscription struct {
 	ID     json.RawMessage
 	Filter SubscriptionFilter
 	Send   func(msg Message) error
 }
 
-// Hub хранит активные subscriptions.
 type Hub struct {
 	mu   sync.RWMutex
 	subs map[string]*Subscription
 }
 
-// NewHub создаёт Hub.
 func NewHub() (hub *Hub) {
 
 	return &Hub{subs: map[string]*Subscription{}}
 }
 
-// Add регистрирует подписку.
-func (h *Hub) Add(sub *Subscription) {
+func (h *Hub) Add(scope string, sub *Subscription) {
 
 	if h == nil || sub == nil {
 		return
 	}
 	h.mu.Lock()
-	h.subs[string(sub.ID)] = sub
+	h.subs[registryKey(scope, sub.ID)] = sub
 	h.mu.Unlock()
 }
 
-// Remove удаляет подписку.
-func (h *Hub) Remove(id json.RawMessage) {
+func (h *Hub) Remove(scope string, id json.RawMessage) {
 
 	if h == nil {
 		return
 	}
 	h.mu.Lock()
-	delete(h.subs, string(id))
+	delete(h.subs, registryKey(scope, id))
 	h.mu.Unlock()
 }
 
-// NotifyToolsListChanged рассылает notifications/tools/list_changed.
 func (h *Hub) NotifyToolsListChanged() {
 
 	h.broadcast(func(sub *Subscription) bool {
@@ -67,7 +61,6 @@ func (h *Hub) NotifyToolsListChanged() {
 	}, "notifications/tools/list_changed", map[string]any{})
 }
 
-// NotifyPromptsListChanged рассылает notifications/prompts/list_changed.
 func (h *Hub) NotifyPromptsListChanged() {
 
 	h.broadcast(func(sub *Subscription) bool {
@@ -75,7 +68,6 @@ func (h *Hub) NotifyPromptsListChanged() {
 	}, "notifications/prompts/list_changed", map[string]any{})
 }
 
-// NotifyResourcesListChanged рассылает notifications/resources/list_changed.
 func (h *Hub) NotifyResourcesListChanged() {
 
 	h.broadcast(func(sub *Subscription) bool {
@@ -83,7 +75,6 @@ func (h *Hub) NotifyResourcesListChanged() {
 	}, "notifications/resources/list_changed", map[string]any{})
 }
 
-// NotifyResourceUpdated рассылает notifications/resources/updated.
 func (h *Hub) NotifyResourceUpdated(uri string) {
 
 	h.broadcast(func(sub *Subscription) bool {
@@ -91,7 +82,6 @@ func (h *Hub) NotifyResourceUpdated(uri string) {
 	}, "notifications/resources/updated", map[string]any{"uri": uri})
 }
 
-// NotifyTask рассылает notifications/tasks подписчикам taskId.
 func (h *Hub) NotifyTask(task Task) {
 
 	payload := map[string]any{
@@ -119,6 +109,8 @@ func (h *Hub) NotifyTask(task Task) {
 	}, "notifications/tasks", payload)
 }
 
+var broadcastTimeout = 5 * time.Second
+
 func (h *Hub) broadcast(match func(*Subscription) bool, method string, params map[string]any) {
 
 	if h == nil {
@@ -132,6 +124,8 @@ func (h *Hub) broadcast(match func(*Subscription) bool, method string, params ma
 		}
 	}
 	h.mu.RUnlock()
+
+	var wg sync.WaitGroup
 	for _, sub := range subs {
 		payload := map[string]any{}
 		maps.Copy(payload, params)
@@ -140,7 +134,20 @@ func (h *Hub) broadcast(match func(*Subscription) bool, method string, params ma
 		if err != nil || sub.Send == nil {
 			continue
 		}
-		_ = sub.Send(msg)
+		wg.Add(1)
+		go func(send func(Message) error, notification Message) {
+			defer wg.Done()
+			_ = send(notification)
+		}(sub.Send, msg)
+	}
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(broadcastTimeout):
 	}
 }
 

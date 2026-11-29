@@ -15,6 +15,8 @@ import (
 
 type ObtainFunc func(ctx context.Context, meta Metadata) (src oauth2.TokenSource, err error)
 
+const maxUnwrapDepth = 32
+
 func Resource(base http.RoundTripper, obtain ObtainFunc, opts ...RetryOption) (tripper http.RoundTripper) {
 
 	if obtain == nil {
@@ -34,8 +36,6 @@ func Resource(base http.RoundTripper, obtain ObtainFunc, opts ...RetryOption) (t
 	}
 }
 
-// SetAuthorization ставит Bearer в header тем же obtain/reuse, что Resource RoundTrip.
-// Если Authorization уже задан — no-op. Если Resource не навешан на rt — no-op.
 func SetAuthorization(ctx context.Context, rt http.RoundTripper, header http.Header, resourceURL string) (err error) {
 
 	if header == nil || header.Get("Authorization") != "" {
@@ -67,9 +67,15 @@ type unwrapRoundTripper interface {
 
 func findResourceTransport(rt http.RoundTripper) (transport *resourceTransport) {
 
-	for rt != nil {
+	
+	for depth := 0; rt != nil && depth < maxUnwrapDepth; depth++ {
 		if typed, ok := rt.(*resourceTransport); ok {
 			return typed
+		}
+		
+		if oauthTransport, ok := rt.(*oauth2.Transport); ok {
+			rt = oauthTransport.Base
+			continue
 		}
 		unwrapper, ok := rt.(unwrapRoundTripper)
 		if !ok {
@@ -222,11 +228,11 @@ func (t *resourceTransport) invalidate() {
 func (t *resourceTransport) refreshMeta(req *http.Request, wwwAuthenticate string) (err error) {
 
 	metaURL := ResourceMetadataURL(wwwAuthenticate)
-	if metaURL == "" {
+	if !ValidateMetadataURL(metaURL, req.URL) {
 		metaURL = WellKnownURL(req.URL)
 	}
-	if metaURL == "" {
-		err = fmt.Errorf("token: cannot derive resource metadata URL")
+	if !ValidateMetadataURL(metaURL, req.URL) {
+		err = fmt.Errorf("token: resource metadata URL is not allowed")
 		return
 	}
 	var meta Metadata

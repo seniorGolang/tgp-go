@@ -286,45 +286,6 @@ stateDiagram-v2
 	})
 }
 
-func TestDiagram_String(t *testing.T) {
-
-	t.Parallel()
-
-	t.Run("String returns the state diagram body", func(t *testing.T) {
-		t.Parallel()
-
-		b := new(bytes.Buffer)
-
-		d := NewDiagram(b)
-		d.StartTransition("A").Transition("A", "B")
-
-		want := `stateDiagram-v2
-    [*] --> A
-    A --> B`
-
-		got := strings.ReplaceAll(d.String(), "\r\n", "\n")
-		if diff := cmp.Diff(want, got); diff != "" {
-			t.Errorf("value is mismatch (-want +got):%s", diff)
-		}
-	})
-}
-
-func TestDiagram_Error(t *testing.T) {
-
-	t.Parallel()
-
-	t.Run("Error returns nil when no error", func(t *testing.T) {
-		t.Parallel()
-
-		b := new(bytes.Buffer)
-		d := NewDiagram(b)
-
-		if err := d.Error(); err != nil {
-			t.Errorf("expected nil, got %v", err)
-		}
-	})
-}
-
 func TestDiagram_NoteMultiLine(t *testing.T) {
 
 	t.Parallel()

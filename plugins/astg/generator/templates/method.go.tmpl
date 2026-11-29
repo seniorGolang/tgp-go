@@ -1,8 +1,7 @@
 {{.DoNotEditComment}}
-// This file contains autonomous types from internal/model package.
+
 package astg
 
-// Method представляет метод контракта.
 type Method struct {
 	Name        string       `json:"name"`
 	ContractID  string       `json:"contractID"`
@@ -14,13 +13,11 @@ type Method struct {
 	Handler     *HandlerInfo `json:"handler,omitempty"`
 }
 
-// HandlerInfo представляет информацию о кастомном обработчике.
 type HandlerInfo struct {
 	PkgPath string `json:"pkgPath"`
 	Name    string `json:"name"`
 }
 
-// ErrorInfo представляет информацию об ошибке метода.
 type ErrorInfo struct {
 	PkgPath      string `json:"pkgPath"`
 	TypeName     string `json:"typeName"`

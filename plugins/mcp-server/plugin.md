@@ -69,6 +69,8 @@ tg mcp --out internal/mcp --contracts WeatherMCP
 | `mcp-ui` / `mcp-ui-visibility` | tool → UI resource |
 | `mcp-task` | tool may return task |
 | `mcp-name` | wire name (default LowerCamel) |
+| `mcp-mime` | MIME ресурса (default `application/json`; `ui://` → `text/html;profile=mcp-app`) |
+| `mcp-title` | человекочитаемый заголовок tool/resource |
 | `mcp-annotations` | tool annotations |
 | `mcp-icons` | JSON icons for tools/list |
 | `mcp-content` | both\|structured\|text |

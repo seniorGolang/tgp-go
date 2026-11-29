@@ -8,22 +8,35 @@ import (
 	"strings"
 )
 
-// EnableOAuthClientCredentials объявляет oauth-client-credentials extension.
 func (s *Engine) EnableOAuthClientCredentials() {
 
 	s.setExtension(ExtOAuthCC, map[string]any{})
 }
 
-// EnableEnterpriseAuth объявляет enterprise-managed-authorization extension.
 func (s *Engine) EnableEnterpriseAuth() {
 
 	s.setExtension(ExtEnterpriseAuth, map[string]any{})
 }
 
-// SetProtectedResource задаёт RFC 9728 metadata для well-known endpoint.
 func (s *Engine) SetProtectedResource(meta ProtectedResource) {
 
+	if !validResourceMetaURL(meta.Resource) {
+		return
+	}
 	s.resourceMeta = &meta
+}
+
+func validResourceMetaURL(raw string) (ok bool) {
+
+	if strings.TrimSpace(raw) == "" {
+		return false
+	}
+	for _, r := range raw {
+		if r < 0x21 || r > 0x7E || r == '"' || r == '\\' {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Engine) serveProtectedResource(writer http.ResponseWriter, request *http.Request) {

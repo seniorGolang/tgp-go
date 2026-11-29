@@ -87,11 +87,6 @@ func (r *ClientRenderer) renderErrorType(errInfo errorInfo) *tsg.Statement {
 	pkgName := pkgParts[len(pkgParts)-1]
 	typeName := fmt.Sprintf("%s%s", pkgName, errInfo.typeName)
 
-	stmt.Comment(fmt.Sprintf("Error type: %s.%s", pkgName, errInfo.typeName))
-	if errInfo.code != 0 {
-		stmt.Comment(fmt.Sprintf("HTTP status code: %d (%s)", errInfo.code, errInfo.codeText))
-	}
-
 	stmt.Export().Interface(typeName, func(grp *tsg.Group) {
 		grp.Add(tsg.NewStatement().ID("message").Colon().ID(typeString).Semicolon())
 
@@ -142,7 +137,6 @@ func (r *ClientRenderer) renderErrorUnionType(methodName string, errorsMap map[s
 		}
 
 		unionTypeName := methodName + "Error"
-		stmt.Comment(fmt.Sprintf("Union type for possible errors of %s method", methodName))
 		stmt.Export().TypeAlias(unionTypeName)
 
 		unionTypes := make([]*tsg.Statement, len(errorTypes))

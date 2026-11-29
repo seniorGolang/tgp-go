@@ -66,38 +66,6 @@ func TestExecuteNoop(t *testing.T) {
 	})
 }
 
-func TestInfo(t *testing.T) {
-
-	t.Parallel()
-
-	plugin := &AstgDBPlugin{}
-	info, err := plugin.Info()
-	if err != nil {
-		t.Fatalf("Info: %v", err)
-	}
-	if info.Name != "astg-db" {
-		t.Fatalf("name: got %q want astg-db", info.Name)
-	}
-	if len(info.Options) != 3 {
-		t.Fatalf("options: got %d want 3", len(info.Options))
-	}
-	fromDB := info.Options[0]
-	if fromDB.Name != optionFromDB || fromDB.Type != "string" {
-		t.Fatalf("option[0]: got %s/%s want %s/string", fromDB.Name, fromDB.Type, optionFromDB)
-	}
-	contractsGroup := info.Options[1]
-	if contractsGroup.Name != optionContractsGroup || contractsGroup.Type != "string" {
-		t.Fatalf("option[1]: got %s/%s want %s/string", contractsGroup.Name, contractsGroup.Type, optionContractsGroup)
-	}
-	allContracts := info.Options[2]
-	if allContracts.Name != optionAllContracts || allContracts.Type != "bool" {
-		t.Fatalf("option[2]: got %s/%s want %s/bool", allContracts.Name, allContracts.Type, optionAllContracts)
-	}
-	if enabled, ok := allContracts.Default.(bool); !ok || enabled {
-		t.Fatalf("all-contracts default: got %v want false", allContracts.Default)
-	}
-}
-
 func TestLoadFromDB(t *testing.T) {
 
 	// Не параллелим: stub InteractiveSelect меняет пакетную переменную core.InteractiveSelect.

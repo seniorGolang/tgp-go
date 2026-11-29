@@ -16,7 +16,6 @@ const (
 	TaskStatusCancelled     = "cancelled"
 )
 
-// EnableTasks включает io.modelcontextprotocol/tasks.
 func (s *Engine) EnableTasks(store TaskStore) {
 
 	if store == nil {
@@ -27,9 +26,20 @@ func (s *Engine) EnableTasks(store TaskStore) {
 	s.registerMethod("tasks/get", s.handleTasksGet)
 	s.registerMethod("tasks/update", s.handleTasksUpdate)
 	s.registerMethod("tasks/cancel", s.handleTasksCancel)
+	s.taskSweepOnce.Do(func() {
+		go s.sweepTasksLoop()
+	})
 }
 
-// StartTask сохраняет task и возвращает CreateTaskResult для tools/call.
+func (s *Engine) sweepTasksLoop() {
+
+	ticker := time.NewTicker(sessionSweepPeriod)
+	defer ticker.Stop()
+	for range ticker.C {
+		s.tasks.SweepExpired(context.Background())
+	}
+}
+
 func (s *Engine) StartTask(ctx context.Context, task Task) (result CallToolResult, err error) {
 
 	if s.tasks == nil {
@@ -57,7 +67,6 @@ func (s *Engine) StartTask(ctx context.Context, task Task) (result CallToolResul
 	return
 }
 
-// TaskResultFromTask упаковывает task в CallToolResult с resultType=task.
 func TaskResultFromTask(task Task) (result CallToolResult) {
 
 	result.ResultType = ResultTask

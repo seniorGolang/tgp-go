@@ -148,10 +148,10 @@ func TestRenderTransportServer_WithLogKeepsHTTPOnlyAndJsonRPCOnlyContracts(t *te
 	}
 	source := string(content)
 
-	if !strings.Contains(source, "srv.httpModes = srv.httpModes.WithLog()") {
+	if !strings.Contains(source, "srv.httpModes.svc.WithLog()") {
 		t.Fatalf("expected single WithLog assignment for HTTP-only contract Modes, got:\n%s", source)
 	}
-	if !strings.Contains(source, "srv.httpRpc = srv.httpRpc.WithLog()") {
+	if !strings.Contains(source, "srv.httpRpc.svc.WithLog()") {
 		t.Fatalf("expected single WithLog assignment for JSON-RPC-only contract Rpc, got:\n%s", source)
 	}
 }
@@ -171,10 +171,10 @@ func TestRenderTransportServer_WithMetricsWiresWSContract(t *testing.T) {
 		t.Fatalf("read: %v", err)
 	}
 	source := string(content)
-	if !strings.Contains(source, "srv.httpLive = srv.httpLive.WithMetrics(srv.metrics)") {
+	if !strings.Contains(source, "srv.httpLive.svc.WithMetrics(srv.metrics)") {
 		t.Fatalf("WithMetrics must wire WS contract Live, got:\n%s", source)
 	}
-	if !strings.Contains(source, "srv.httpLive = srv.httpLive.WithLog()") {
+	if !strings.Contains(source, "srv.httpLive.svc.WithLog()") {
 		t.Fatalf("WithLog must wire WS contract Live, got:\n%s", source)
 	}
 }
@@ -244,7 +244,7 @@ func TestRenderTransportServer_JSONRPCBatchMountsByPrefix(t *testing.T) {
 	source := string(content)
 
 	for _, mount := range []string{"/", "/api", "/api/v1", "/api/v2"} {
-		want := `srv.srvHTTP.Post("` + mount + `", srv.batchHandler("` + mount + `"))`
+		want := `srv.srvHTTP.Post("` + mount + `", srv.jsonRPCBatch["` + mount + `"].handle)`
 		if !strings.Contains(source, want) {
 			t.Fatalf("expected batch registration %q, got:\n%s", want, source)
 		}
@@ -314,43 +314,43 @@ func TestRenderTransportJsonRPC_MethodMapsScopedByPrefix(t *testing.T) {
 	}
 	source := string(content)
 
-	if !strings.Contains(source, "func initJSONRPCMethodMaps(srv *Server)") {
-		t.Fatalf("expected initJSONRPCMethodMaps, got:\n%s", source)
+	if !strings.Contains(source, "func initJSONRPC(srv *Server)") {
+		t.Fatalf("expected initJSONRPC, got:\n%s", source)
 	}
-	if !strings.Contains(source, `srv.jsonRPCMethodMaps["/api/v1"]["users.get"] = handler`) {
+	if !strings.Contains(source, `srv.jsonRPCBatch["/api/v1"].methods["users.get"] = srv.httpUsers.getWithContext`) {
 		t.Fatalf("expected users.get on /api/v1 scope, got:\n%s", source)
 	}
-	if !strings.Contains(source, `srv.jsonRPCMethodMaps["/api"]["users.get"] = handler`) {
+	if !strings.Contains(source, `srv.jsonRPCBatch["/api"].methods["users.get"] = srv.httpUsers.getWithContext`) {
 		t.Fatalf("expected users.get on /api ancestor, got:\n%s", source)
 	}
-	if !strings.Contains(source, `srv.jsonRPCMethodMaps["/"]["users.get"] = handler`) {
+	if !strings.Contains(source, `srv.jsonRPCBatch["/"].methods["users.get"] = srv.httpUsers.getWithContext`) {
 		t.Fatalf("expected users.get on /, got:\n%s", source)
 	}
-	if strings.Contains(source, `srv.jsonRPCMethodMaps["/api/v2"]["users.get"]`) {
+	if strings.Contains(source, `srv.jsonRPCBatch["/api/v2"].methods["users.get"]`) {
 		t.Fatalf("users.get must not appear on /api/v2, got:\n%s", source)
 	}
-	if !strings.Contains(source, `srv.jsonRPCMethodMaps["/api/v2"]["catalog.list"] = handler`) {
+	if !strings.Contains(source, `srv.jsonRPCBatch["/api/v2"].methods["catalog.list"] = srv.httpCatalog.listWithContext`) {
 		t.Fatalf("expected catalog.list on /api/v2, got:\n%s", source)
 	}
-	if strings.Contains(source, `srv.jsonRPCMethodMaps["/api/v1"]["catalog.list"]`) {
+	if strings.Contains(source, `srv.jsonRPCBatch["/api/v1"].methods["catalog.list"]`) {
 		t.Fatalf("catalog.list must not appear on /api/v1, got:\n%s", source)
 	}
-	if !strings.Contains(source, `srv.jsonRPCMethodMaps["/api/v1/users"]["get"] = handler`) {
+	if !strings.Contains(source, `srv.jsonRPCBatch["/api/v1/users"].methods["get"] = srv.httpUsers.getWithContext`) {
 		t.Fatalf("expected short method get on service batch path /api/v1/users, got:\n%s", source)
 	}
-	if !strings.Contains(source, `srv.jsonRPCMethodMaps["/api/v2/catalog"]["list"] = handler`) {
+	if !strings.Contains(source, `srv.jsonRPCBatch["/api/v2/catalog"].methods["list"] = srv.httpCatalog.listWithContext`) {
 		t.Fatalf("expected short method list on service batch path /api/v2/catalog, got:\n%s", source)
 	}
-	if strings.Contains(source, `srv.jsonRPCMethodMaps["/api/v1/users"]["users.get"]`) {
+	if strings.Contains(source, `srv.jsonRPCBatch["/api/v1/users"].methods["users.get"]`) {
 		t.Fatalf("service path must not register qualified users.get, got:\n%s", source)
 	}
-	if strings.Contains(source, `srv.jsonRPCMethodMaps["/api/v2/catalog"]["catalog.list"]`) {
+	if strings.Contains(source, `srv.jsonRPCBatch["/api/v2/catalog"].methods["catalog.list"]`) {
 		t.Fatalf("service path must not register qualified catalog.list, got:\n%s", source)
 	}
-	if strings.Contains(source, `srv.jsonRPCMethodMaps["/api/v1/users"]["list"]`) {
+	if strings.Contains(source, `srv.jsonRPCBatch["/api/v1/users"].methods["list"]`) {
 		t.Fatalf("catalog list must not appear on users service path, got:\n%s", source)
 	}
-	if strings.Contains(source, `srv.jsonRPCMethodMaps["/api/v2/catalog"]["get"]`) {
+	if strings.Contains(source, `srv.jsonRPCBatch["/api/v2/catalog"].methods["get"]`) {
 		t.Fatalf("users get must not appear on catalog service path, got:\n%s", source)
 	}
 }
@@ -444,7 +444,7 @@ func TestRenderTransportServer_Shutdown(t *testing.T) {
 		"wg.Wait()",
 		"srv.streamsWG.Wait()",
 		"case <-shutdownCtx.Done():",
-		"srv.shutdownErr = errors.Join(httpErr, metricsErr, traceErr, streamErr)",
+		"srv.shutdownErr = errors.Join(httpErr, metricsErr, streamErr)",
 		"err = srv.shutdownErr",
 	}
 	for _, snippet := range required {
@@ -495,19 +495,19 @@ func TestRenderTransportOptions_MaxBatchWorkersIgnoresNonPositive(t *testing.T) 
 func assertSingleWithLogAssignment(t *testing.T, source string, field string) {
 
 	t.Helper()
-	pattern := "srv." + field + " = srv." + field + ".WithLog()"
+	pattern := "srv." + field + ".svc.WithLog()"
 	if strings.Count(source, pattern) != 1 {
 		t.Fatalf("expected exactly one %q, got %d in:\n%s", pattern, strings.Count(source, pattern), source)
 	}
-	if strings.Contains(source, "srv."+field+" = srv."+strings.TrimPrefix(field, "http")+"().WithLog()") {
-		t.Fatalf("must not use accessor WithLog for %s:\n%s", field, source)
+	if strings.Contains(source, "srv."+field+" = srv."+field+".WithLog()") {
+		t.Fatalf("must not use no-op reassignment for %s:\n%s", field, source)
 	}
 }
 
 func assertSingleWithMetricsAssignment(t *testing.T, source string, field string) {
 
 	t.Helper()
-	pattern := "srv." + field + " = srv." + field + ".WithMetrics(srv.metrics)"
+	pattern := "srv." + field + ".svc.WithMetrics(srv.metrics)"
 	if strings.Count(source, pattern) != 1 {
 		t.Fatalf("expected exactly one %q, got %d in:\n%s", pattern, strings.Count(source, pattern), source)
 	}
@@ -642,4 +642,62 @@ func transportServerLogOnlyProject() (project *model.Project) {
 		},
 	}
 	return project
+}
+
+func TestRenderTransportMetrics_PrivateRegistry(t *testing.T) {
+
+	project := transportServerTestProject()
+	dir := filepath.Join(t.TempDir(), "transport")
+	renderer := NewTransportRenderer(project, dir)
+	if err := renderer.RenderTransportMetrics(); err != nil {
+		t.Fatalf("RenderTransportMetrics: %v", err)
+	}
+	content, err := os.ReadFile(filepath.Join(dir, "metrics.go"))
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	source := string(content)
+	if !strings.Contains(source, "prometheus.NewRegistry()") {
+		t.Fatalf("metrics must live in a private registry:\n%s", source)
+	}
+	if !strings.Contains(source, "promauto.With(registry)") {
+		t.Fatalf("collectors must register in the private registry:\n%s", source)
+	}
+	if strings.Contains(source, "prometheus.Register(") {
+		t.Fatalf("default-registry registration must be gone:\n%s", source)
+	}
+	if !strings.Contains(source, "srv.metrics.registry") {
+		t.Fatalf("ServeMetrics must serve the server registry:\n%s", source)
+	}
+	if !strings.Contains(source, "func (srv *Server) MetricsRegistry() (reg *prometheus.Registry)") {
+		t.Fatalf("expected MetricsRegistry accessor:\n%s", source)
+	}
+}
+
+func TestRenderTransportServer_NoVestigialTracing(t *testing.T) {
+
+	project := transportServerTestProject()
+	dir := filepath.Join(t.TempDir(), "transport")
+	renderer := NewTransportRenderer(project, dir)
+	if err := renderer.RenderTransportServer(); err != nil {
+		t.Fatalf("RenderTransportServer: %v", err)
+	}
+	if err := renderer.RenderTransportOptions(); err != nil {
+		t.Fatalf("RenderTransportOptions: %v", err)
+	}
+	if err := renderer.RenderTransportHeader(); err != nil {
+		t.Fatalf("RenderTransportHeader: %v", err)
+	}
+	headerSource := mustReadFile(t, filepath.Join(dir, "header.go"))
+	if strings.Contains(headerSource, "SpanKey") || strings.Contains(headerSource, "SpanValue") {
+		t.Fatalf("vestigial span fields must be gone:\n%s", headerSource)
+	}
+	optionsSource := mustReadFile(t, filepath.Join(dir, "options.go"))
+	if strings.Contains(optionsSource, "SpanKey") || strings.Contains(optionsSource, "SpanValue") {
+		t.Fatalf("WithRequestID must not set span fields:\n%s", optionsSource)
+	}
+	serverSource := mustReadFile(t, filepath.Join(dir, "server.go"))
+	if strings.Contains(serverSource, "traceErr") {
+		t.Fatalf("non-traced server must not carry traceErr:\n%s", serverSource)
+	}
 }

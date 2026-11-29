@@ -3,7 +3,6 @@
 package runtime_test
 
 import (
-	"encoding/base64"
 	"encoding/json"
 	"testing"
 
@@ -86,10 +85,27 @@ func TestPromptMessagesFromValue(t *testing.T) {
 	}
 }
 
-func TestResourceContentsBlob(t *testing.T) {
+// TestToolResultFromValueTextMode — строковый результат в text-режиме кладётся
+// в текстовый блок без JSON-кавычек; нестроковый — маршалится как прежде.
+func TestToolResultFromValueTextMode(t *testing.T) {
 
-	contents := runtime.ResourceContentsBlob("weather://icon", "image/png", []byte{1, 2, 3})
-	if contents.Blob != base64.StdEncoding.EncodeToString([]byte{1, 2, 3}) || contents.Text != "" {
-		t.Fatalf("%+v", contents)
+	result, err := runtime.ToolResultFromValue("hello", "text", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Content) != 1 || result.Content[0].Text != "hello" {
+		t.Fatalf("string must be delivered verbatim, got %+v", result.Content)
+	}
+
+	numbered, numErr := runtime.ToolResultFromValue(42, "text", false)
+	if numErr != nil {
+		t.Fatal(numErr)
+	}
+	if len(numbered.Content) != 1 || numbered.Content[0].Text != "42" {
+		t.Fatalf("non-string must be marshaled, got %+v", numbered.Content)
+	}
+
+	if _, chanErr := runtime.ToolResultFromValue(make(chan int), "text", false); chanErr == nil {
+		t.Fatal("unmarshalable value must return an error")
 	}
 }

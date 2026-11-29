@@ -6,7 +6,7 @@ import (
 
 var (
 	NotFound       = makeError("not found", "notFound", fiber.ErrNotFound.Code)
-	Internal       = makeError("internal error", "internal", fiber.ErrInternalServerError.Code)
+	Internal       = makeError("internal error", "internal", fiber.ErrInternalServerError.Code).markInternal()
 	Conflict       = makeError("conflict on input data", "conflict", fiber.ErrConflict.Code)
 	Forbidden      = makeError("forbidden", "forbidden", fiber.ErrForbidden.Code)
 	BadRequest     = makeError("bad request", "badRequest", fiber.ErrBadRequest.Code)

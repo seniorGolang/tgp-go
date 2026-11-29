@@ -10,29 +10,24 @@ import (
 
 type encoderFunc func(reflect.Value) string
 
-// Encoder encodes a struct into map[string][]string.
 type Encoder struct {
 	cache  *cache
 	regenc map[reflect.Type]encoderFunc
 }
 
-// NewEncoder returns a new Encoder.
 func NewEncoder() (e *Encoder) {
 	return &Encoder{cache: newCache(), regenc: make(map[reflect.Type]encoderFunc)}
 }
 
-// Encode encodes src into dst.
 func (e *Encoder) Encode(src any, dst map[string][]string) (err error) {
 	return e.encode(reflect.ValueOf(src), dst)
 }
 
-// RegisterEncoder registers an encoder for a custom type.
 func (e *Encoder) RegisterEncoder(value any, encoder func(reflect.Value) string) {
 
 	e.regenc[reflect.TypeOf(value)] = encoder
 }
 
-// SetAliasTag sets the struct tag used for field names.
 func (e *Encoder) SetAliasTag(tag string) {
 
 	e.cache.tag = tag

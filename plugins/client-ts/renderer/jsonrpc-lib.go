@@ -32,10 +32,6 @@ func (r *ClientRenderer) RenderJSONRPCLibrary() (err error) {
 		return
 	}
 
-	if err = r.renderJSONRPCTSUtils(utilsDir); err != nil {
-		return
-	}
-
 	return
 }
 
@@ -96,7 +92,8 @@ func (r *ClientRenderer) renderJSONRPCClient(jsonrpcDir string) (err error) {
 		callMethodParams := tsg.NewStatement().
 			Params(func(pg *tsg.Group) {
 				pg.Add(tsg.NewStatement().ID("method").Colon().ID(typeString))
-				pg.Add(tsg.NewStatement().ID("params").Optional().Colon().ID(typeAny))
+				pg.Add(tsg.NewStatement().ID("params").Optional().Colon().ID("unknown"))
+				pg.Add(tsg.NewStatement().ID("signal").Optional().Colon().ID("AbortSignal"))
 			})
 		callReturnType := tsg.NewStatement().
 			ObjectLiteral(func(og *tsg.Group) {
@@ -104,8 +101,8 @@ func (r *ClientRenderer) renderJSONRPCClient(jsonrpcDir string) (err error) {
 					tsg.NewStatement().Lit("success"),
 					tsg.NewStatement().Lit(typeError),
 				)))
-				og.Add(tsg.NewStatement().OptionalField(nameResult, tsg.NewStatement().Any()))
-				og.Add(tsg.NewStatement().OptionalField(typeError, tsg.NewStatement().Any()))
+				og.Add(tsg.NewStatement().OptionalField(nameResult, tsg.NewStatement().ID("unknown")))
+				og.Add(tsg.NewStatement().OptionalField(typeError, tsg.NewStatement().ID("unknown")))
 			})
 		callMethod := tsg.NewStatement().
 			Comment("Calls a JSON-RPC method").
@@ -166,6 +163,7 @@ func (r *ClientRenderer) renderJSONRPCClient(jsonrpcDir string) (err error) {
 										hg.Add(tsg.NewStatement().Spread(tsg.NewStatement().ID("headers")))
 									})))
 									og.Add(tsg.NewStatement().ObjectField("body", tsg.NewStatement().ID("JSON.stringify").Call(tsg.NewStatement().ID("request"))))
+									og.Add(tsg.NewStatement().ObjectField("signal", tsg.NewStatement().ID("signal")))
 								}),
 							),
 					).
@@ -175,9 +173,11 @@ func (r *ClientRenderer) renderJSONRPCClient(jsonrpcDir string) (err error) {
 				bg.If(
 					tsg.NewStatement().Op("!").ID("response").Dot("ok"),
 					func(ig *tsg.Group) {
+						// Тело ошибки потребляется — иначе сокет удерживается до GC (W-5).
+						ig.Add(tsg.NewStatement().Const("errorBody").Op("=").Await(tsg.NewStatement().ID("response").Dot("text").Call()).Semicolon())
 						ig.Throw(tsg.NewStatement().
 							New("Error").
-							Call(tsg.NewStatement().Lit("HTTP error: ").Op("+").ID("response.status")))
+							Call(tsg.NewStatement().Lit("HTTP error: ").Op("+").ID("response.status").Op("+").Lit(": ").Op("+").ID("errorBody")))
 					},
 				)
 
@@ -212,6 +212,7 @@ func (r *ClientRenderer) renderJSONRPCClient(jsonrpcDir string) (err error) {
 		batchParams := tsg.NewStatement().
 			Params(func(pg *tsg.Group) {
 				pg.Add(tsg.NewStatement().ID("requests").Colon().ReadonlyArray(tsg.NewStatement().ID("RequestRPC")))
+				pg.Add(tsg.NewStatement().ID("signal").Optional().Colon().ID("AbortSignal"))
 			})
 		batchReturnType := tsg.NewStatement().
 			Nullable(tsg.NewStatement().ID("Map").Generic("ID", "ResponseRPC"))
@@ -247,6 +248,7 @@ func (r *ClientRenderer) renderJSONRPCClient(jsonrpcDir string) (err error) {
 										hg.Add(tsg.NewStatement().Spread(tsg.NewStatement().ID("headers")))
 									})))
 									og.Add(tsg.NewStatement().ObjectField("body", tsg.NewStatement().ID("JSON.stringify").Call(tsg.NewStatement().ID("requests"))))
+									og.Add(tsg.NewStatement().ObjectField("signal", tsg.NewStatement().ID("signal")))
 								}),
 							),
 					).
@@ -256,6 +258,7 @@ func (r *ClientRenderer) renderJSONRPCClient(jsonrpcDir string) (err error) {
 				bg.If(
 					tsg.NewStatement().Op("!").ID("response").Dot("ok"),
 					func(ig *tsg.Group) {
+						ig.Add(tsg.NewStatement().Await(tsg.NewStatement().ID("response").Dot("text").Call()).Semicolon())
 						ig.Return(tsg.NewStatement().ID("null"))
 					},
 				)
@@ -263,11 +266,20 @@ func (r *ClientRenderer) renderJSONRPCClient(jsonrpcDir string) (err error) {
 				parse := tsg.NewStatement().
 					Const("data").
 					Colon().
-					ID("ResponseRPC[]").
+					ID("unknown").
 					Op("=").
 					Await(tsg.NewStatement().ID("response").Dot("json").Call()).
 					Semicolon()
 				bg.Add(parse)
+
+				// Не-массивный ответ (пустой batch приходит одним error-объектом)
+				// не должен ронять callBatch неконтролируемым TypeError.
+				bg.If(
+					tsg.NewStatement().Op("!").ID("Array").Dot("isArray").Call(tsg.NewStatement().ID("data")),
+					func(ig *tsg.Group) {
+						ig.Return(tsg.NewStatement().ID("null"))
+					},
+				)
 
 				mapStmt := tsg.NewStatement().
 					Const("responseMap").
@@ -317,7 +329,7 @@ func (r *ClientRenderer) renderJSONRPCUtils(utilsDir string) (err error) {
 
 	// Тип JsonRpcParams
 	stmt2 := tsg.NewStatement()
-	stmt2.Export().Type("JsonRpcParams").Op("=").ID(typeAny).Semicolon()
+	stmt2.Export().Type("JsonRpcParams").Op("=").ID("unknown").Semicolon()
 	file.Add(stmt2)
 	file.Line()
 
@@ -361,27 +373,4 @@ func (r *ClientRenderer) renderJSONRPCUtils(utilsDir string) (err error) {
 	file.GenerateImports()
 
 	return file.Save(path.Join(utilsDir, "jsonrpc.ts"))
-}
-
-func (r *ClientRenderer) renderJSONRPCTSUtils(utilsDir string) (err error) {
-
-	file := tsg.NewFile()
-	// Импорты
-	file.ImportType("./jsonrpc", "JsonRpcCall", "JsonRpcParams")
-
-	// Тип MapBatchResult
-	stmt := tsg.NewStatement()
-	stmt.Export().Type("MapBatchResult")
-	stmt.Generic("Calls extends readonly JsonRpcCall<JsonRpcParams>[]")
-	stmt.Op("=")
-	// Mapped type для MapBatchResult - используем TypeFromString, так как это сложная конструкция типа
-	mapResultStmt := tsg.TypeFromString("{ readonly [K in keyof Calls]: Calls[K] extends JsonRpcCall<infer Params> ? JsonRpcCall<Params> : never }")
-	stmt.Add(mapResultStmt)
-	stmt.Semicolon()
-	file.Add(stmt)
-	file.Line()
-
-	file.GenerateImports()
-
-	return file.Save(path.Join(utilsDir, "ts.ts"))
 }

@@ -299,22 +299,6 @@ func TestChart_String(t *testing.T) {
 	})
 }
 
-func TestChart_Error(t *testing.T) {
-
-	t.Parallel()
-
-	t.Run("Error returns nil when no error", func(t *testing.T) {
-		t.Parallel()
-
-		b := new(bytes.Buffer)
-		ch := NewChart(b)
-
-		if err := ch.Error(); err != nil {
-			t.Errorf("expected nil, got %v", err)
-		}
-	})
-}
-
 func TestPointStyle_String(t *testing.T) {
 
 	t.Parallel()

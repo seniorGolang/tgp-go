@@ -1,12 +1,16 @@
 # Changelog
 
-## 1.1.1 — 2026-11-24
+## 1.1.1 — в релизе
 
 ### Плагины
 
 | Плагин | Изменение |
 |--------|-----------|
 | `mcp-server` | новый: `tg mcp -o …` — Go-сервер Model Context Protocol (`2026-07-28`) из контрактов `@tg mcp-server` |
+| `astg` | скил-каталог переписан: `skills/tgp/` вместо `tgp-contracts`/`tgp-pipeline` |
+| `astg` | `plugin.md`: зафиксировано отклонение legacy-аннотаций `kafka-consumer` / `kafka-publisher` |
+| `mcp-server` | `plugin.md`: в каталог добавлены `mcp-mime`, `mcp-title` |
+| прочие | каталоги `skills/` удалены (скилы переехали в `astg`); команды и генерация без изменений |
 
 ```mermaid
 flowchart LR
@@ -34,6 +38,7 @@ flowchart LR
 | `mcp-ref` / `mcp-ui` / `mcp-ui-visibility` / `mcp-task` | method | цель completion; `ui://`-resource + visibility; tool возвращает task |
 | `mcp-header` | arg | bind значения в HTTP-заголовок `Mcp-Param-<name>` |
 
+
 ### Возможности
 
 | Область | Дельта |
@@ -45,6 +50,7 @@ flowchart LR
 | `client-go` | SSE status-канал: комментарии сервера (`:connected` / heartbeat) пробрасываются клиенту |
 | `client-go` | структурные JSON-RPC ошибки в стримах: errs-канал + аксессоры `Code()` |
 | `server` | `TrustProxy` + `Private`/`Loopback` в дефолтном `fiber.Config` |
+
 
 ### Исправления
 
@@ -67,12 +73,14 @@ flowchart LR
 | `init-go` | `data` JSON-RPC-ошибки не декодировался | `rpcError` встраивает `Error` с `json:"data",inline` |
 | `swagger` | `desc` терялся на nullable-`$ref` и слайсах DTO | описание переносится в `variableToSchema`; для `$ref` — allOf-обёртка |
 
+
 ### Поведение
 
 | Область | Дельта |
 |---------|--------|
 | генерация | шаблоны server / client-go / init-go переведены на Fiber v3: `fiber/v2` → `fiber/v3`, `adaptor/v2` → `v3/middleware/adaptor`, `contrib/websocket` → `contrib/v3`; `*fiber.Ctx` → `fiber.Ctx` (значение), `UserContext` → `Context`, `BodyParser` → `Bind().Body`, `Redirect().To()` |
 | `init-go` | scaffold: `srv.Fiber().Listen` → `srv.Listen`; шаблон `.golangci.yml` синхронизирован с корневым конфигом |
+
 
 ### Миграция
 
@@ -82,6 +90,7 @@ flowchart LR
 | `astg-db` | один снапшот на `project@version` | снапшот на группу `contracts-dir`; выбор группы — `--contracts-group` |
 | `client-go` Auth | транспорт зависел от порядка `ConfigTLS` / `TokenSource` | порядок опций не важен — цепочка собирается в `New` |
 
+
 ### Установка
 
 ```bash
@@ -89,6 +98,30 @@ tg pkg add https://github.com/seniorGolang/tgp-go:mcp-server
 ```
 
 ---
+
+
+### Скилы агента
+
+- **Единый скил `tgp`** вместо 13 отдельных (`tgp-server`, `tgp-contracts`, `tgp-pipeline`, …): тело SKILL.md (универсальный цикл, железные правила, состав окружения, роутер) + references по каждому генератору, канонический каталог `@tg` и диагностика. Публикуется пакетом `astg` (зависимость всех генераторов — скил есть везде, где возможна генерация).
+- **Состав окружения**: скил сам определяет установленные плагины (`tg pkg list`) и не исполняет команды отсутствующих генераторов — частичная установка перестала быть ловушкой.
+- **Миграция**: пакет `astg` получил `post_install`-скрипт (`manifest.overrides.yml`), удаляющий устаревшие скилы `tgp-*` из агентских каталогов (`~/.agents`, `~/.claude`, `~/.cursor`, `~/.codex`) при обновлении — работает и при установке из локальной сборки `tg plugin build`. Ручной рецепт для нештатных остатков — скил `tgp`, references/plugin-mgmt.md.
+- **Паритет-тест** `internal/model/annotations_parity_test.go`: каждый `@tg`-ключ из кода обязан быть в каталоге скила и в справочнике плагина; дрейф документации падает в CI.
+
+
+### Уточнения документации (по дельте кода)
+
+- server: новые опции `MaxStreamBodySize`, `MaxClientIDs`, `AllowClientLogLevel`, `WithWSOriginPolicy`, `WithRequestID`/`WithHeader`, `TraceSampler`/`TraceInsecure`; пара ошибок `ExternalError() error` / `Code() int` / `RedirectTo() string` (REST-статус, `-32000`/`-32603`), ack-first протокол стримов.
+- client-go: SSE-методы с error-результатом возвращают `status <-chan string`, `errs <-chan error`; опции `WebSocketDialer`, `MaxSSEEventSize`, `TokenRetry Disabled()`/`TokenFlightTimeout`; multipart-download читается параллельно.
+- mcp: `SupportedProtocolVersions` = `2026-07-28`, `2025-06-18`, `2024-11-05` (версии `2025-03-26` нет); при присланном `Mcp-Method` для `tools/call`/`prompts/get`/`resources/read` обязателен согласованный `Mcp-Name`.
+
+```mermaid
+flowchart LR
+  contracts["@tg mcp-server"] --> mcp["mcp-server (tg mcp)"]
+  mcp --> pkg["Go-пакет MCP-сервера"]
+  pkg --> http["Streamable HTTP: POST + SSE, сессии"]
+  pkg --> stdio["stdio: newline JSON-RPC"]
+  runtime["internal/mcp runtime"] --> pkg
+```
 
 ## 1.1.0 — 2026-09-15
 

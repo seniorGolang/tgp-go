@@ -3,12 +3,10 @@
 package renderer
 
 import (
-	"fmt"
 	"sort"
 	"strconv"
 	"strings"
 
-	"tgp/internal/common"
 	"tgp/internal/content"
 	"tgp/internal/converter"
 	"tgp/internal/model"
@@ -29,38 +27,6 @@ func (r *ClientRenderer) renderHTTPMethod(grp *tsg.Group, method *model.Method, 
 	filteredDocs := r.filterDocsComments(method.Docs)
 	if len(filteredDocs) > 0 {
 		grp.Comment(strings.Join(filteredDocs, "\n"))
-	} else {
-		grp.Comment("Вызывает HTTP метод " + method.Name)
-	}
-
-	methodErrors := r.collectMethodErrors(method, contract)
-	if len(methodErrors) > 0 {
-		grp.Comment("@throws {Error} - Possible errors:")
-		errorsList := make([]errorInfo, 0, len(methodErrors))
-		for _, errInfo := range common.SortedPairs(methodErrors) {
-			errorsList = append(errorsList, errInfo)
-		}
-		sort.Slice(errorsList, func(i, j int) bool {
-			if errorsList[i].code == 0 && errorsList[j].code != 0 {
-				return false
-			}
-			if errorsList[i].code != 0 && errorsList[j].code == 0 {
-				return true
-			}
-			if errorsList[i].code != errorsList[j].code {
-				return errorsList[i].code < errorsList[j].code
-			}
-			// При равных кодах — по ключу map для детерминированности вывода.
-			return errorsList[i].pkgPath+":"+errorsList[i].typeName < errorsList[j].pkgPath+":"+errorsList[j].typeName
-		})
-		for _, errInfo := range errorsList {
-			typeName := fmt.Sprintf("%s%s", strings.Split(errInfo.pkgPath, "/")[len(strings.Split(errInfo.pkgPath, "/"))-1], errInfo.typeName)
-			if errInfo.code != 0 {
-				grp.Comment(fmt.Sprintf("  - %s (HTTP %d: %s)", typeName, errInfo.code, errInfo.codeText))
-			} else {
-				grp.Comment("  - " + typeName)
-			}
-		}
 	}
 
 	httpMethod := strings.ToUpper(model.GetHTTPMethod(r.project, contract, method))
@@ -80,6 +46,8 @@ func (r *ClientRenderer) renderHTTPMethod(grp *tsg.Group, method *model.Method, 
 				pg.Add(paramStmt)
 			}
 		}
+		// Отмена запроса: последний аргумент, как в стриминговых клиентах.
+		pg.Add(tsg.NewStatement().ID("signal").Optional().Colon().ID("AbortSignal"))
 	})
 
 	returnType := r.resultToTypeStatement(method, results)
@@ -144,29 +112,39 @@ func (r *ClientRenderer) renderHTTPMethod(grp *tsg.Group, method *model.Method, 
 			}
 		}
 		sort.Slice(queryParams, func(i, j int) bool { return queryParams[i].queryKey < queryParams[j].queryKey })
-		for i, qp := range queryParams {
-			sep := "?"
-			if i > 0 {
-				sep = "&"
+		if len(queryParams) > 0 {
+			// Единый query-builder: конкатенация ?/& из шаблона удалена —
+			// опущенные optional-параметры больше не ломают URL (W-1/W-2).
+			mg.Add(tsg.NewStatement().Const(tsLocalVar("query")).Op("=").New("URLSearchParams").Call().Semicolon())
+			for _, qp := range queryParams {
+				valueExpr := r.encodeTransportValueExpr(tsg.NewStatement().ID(tsLocalVar("params")).Dot(tsSafeName(qp.arg.Name)), qp.arg)
+				setStmt := tsg.NewStatement().
+					ID(tsLocalVar("query")).
+					Dot("set").
+					Call(tsg.NewStatement().Lit(qp.queryKey), valueExpr).
+					Semicolon()
+				if qp.arg.NumberOfPointers > 0 {
+					mg.Add(tsg.NewStatement().If(
+						tsg.NewStatement().ID(tsLocalVar("params")).Dot(tsSafeName(qp.arg.Name)).Op("!==").ID(typeUndefined),
+						func(bg *tsg.Group) {
+							bg.Add(setStmt)
+						}))
+					continue
+				}
+				mg.Add(setStmt)
 			}
-			valueExpr := r.encodeTransportValueExpr(tsg.NewStatement().ID(tsLocalVar("params")).Dot(tsSafeName(qp.arg.Name)), qp.arg)
-			urlAppend := tsg.NewStatement().
-				ID(tsLocalVar("url")).
-				Op("=").
-				ID(tsLocalVar("url")).
-				Op("+").
-				Lit(sep + qp.queryKey + "=").
-				Op("+").
-				ID("encodeURIComponent").Call(valueExpr)
-			if qp.arg.NumberOfPointers > 0 {
-				mg.Add(tsg.NewStatement().If(
-					tsg.NewStatement().ID(tsLocalVar("params")).Dot(tsSafeName(qp.arg.Name)).Op("!==").ID(typeUndefined),
-					func(bg *tsg.Group) {
-						bg.Add(urlAppend.Semicolon())
-					}))
-				continue
-			}
-			mg.Add(urlAppend.Semicolon())
+			mg.Add(tsg.NewStatement().If(
+				tsg.NewStatement().ID(tsLocalVar("query")).Dot("toString").Call().Op("!==").Lit(""),
+				func(bg *tsg.Group) {
+					bg.Add(tsg.NewStatement().
+						ID(tsLocalVar("url")).
+						Op("=").
+						ID(tsLocalVar("url")).
+						Op("+").
+						Lit("?").
+						Op("+").
+						ID(tsLocalVar("query")).Dot("toString").Call().Semicolon())
+				}))
 		}
 
 		requestMultipart := r.methodRequestMultipart(contract, method)
@@ -246,6 +224,7 @@ func (r *ClientRenderer) renderHTTPMethod(grp *tsg.Group, method *model.Method, 
 					fg.Add(tsg.NewStatement().ID("body").Colon().ID(tsLocalVar("body")))
 				}
 			}
+			fg.Add(tsg.NewStatement().ID("signal").Colon().ID("signal"))
 		})
 		// duplex не входит в RequestInit; приведение типа устраняет ошибку линтера.
 		var fetchOptsArg *tsg.Statement

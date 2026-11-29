@@ -1,5 +1,5 @@
 {{.DoNotEditComment}}
-// This file contains autonomous types from internal/tags package.
+
 package astg
 
 import (
@@ -7,10 +7,8 @@ import (
 	"fmt"
 )
 
-// ErrUnterminatedString is returned when a string in tag is not properly terminated.
 var ErrUnterminatedString = errors.New("unterminated string")
 
-// TagScanner парсит строку тегов и возвращает map[string]string.
 func TagScanner(tagString string) (tags map[string]string, err error) {
 
 	saveError := func(e error) {

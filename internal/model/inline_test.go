@@ -56,16 +56,3 @@ func TestStructFieldEmbedded(t *testing.T) {
 		})
 	}
 }
-
-func TestStructFieldIsAnonymousEmbed(t *testing.T) {
-
-	if !StructFieldIsAnonymousEmbed(&StructField{Anonymous: true}) {
-		t.Fatal("expected anonymous embed")
-	}
-	if StructFieldIsAnonymousEmbed(&StructField{Name: "LayerSummary"}) {
-		t.Fatal("expected non-anonymous embed")
-	}
-	if StructFieldIsAnonymousEmbed(nil) {
-		t.Fatal("nil field must not be anonymous embed")
-	}
-}

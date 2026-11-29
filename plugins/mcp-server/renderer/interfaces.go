@@ -24,7 +24,6 @@ func (r *Renderer) renderInterfaces() (err error) {
 func (r *Renderer) emitContractInterface(source *GoFile, contract *model.Contract) {
 
 	iface := lowerFirst(contract.Name)
-	source.Commentf("%s — локальный контракт сервиса %s (wiring без импорта packages контрактов).", iface, contract.Name)
 	source.Type().Id(iface).InterfaceFunc(func(group *Group) {
 		for _, method := range contract.Methods {
 			group.Id(method.Name).ParamsFunc(func(params *Group) {

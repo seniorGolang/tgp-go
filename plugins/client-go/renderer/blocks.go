@@ -41,8 +41,8 @@ func (r *ClientRenderer) rpcRecordMetricsHelper(contract *model.Contract) (c Cod
 			),
 			If(Err().Op("!=").Nil()).Block(
 				Id("success").Op("=").False(),
-				List(Id("ec"), Id("ok")).Op(":=").Err().Assert(Id("withErrorCode")),
-				If(Id("ok")).Block(
+				Var().Id("ec").Id("withErrorCode"),
+				If(Qual(PackageErrors, "As").Call(Err(), Op("&").Id("ec"))).Block(
 					Id("errCode").Op("=").Id("ec").Dot("Code").Call(),
 				),
 			),

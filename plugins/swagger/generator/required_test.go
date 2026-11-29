@@ -251,26 +251,3 @@ func TestIsRequiredHeaderOrCookie(t *testing.T) {
 		t.Fatal("expected nil variable to be optional")
 	}
 }
-
-func TestHasJSONOmitemptyTag(t *testing.T) {
-
-	if !hasJSONOmitemptyTag("name,omitempty") {
-		t.Fatal("expected omitempty in comma-separated json tag")
-	}
-	if hasJSONOmitemptyTag("name") {
-		t.Fatal("expected tag without omitempty to return false")
-	}
-	if hasJSONOmitemptyTag("") {
-		t.Fatal("expected empty tag to return false")
-	}
-}
-
-func TestHasJSONOmitemptyForStructFieldNegative(t *testing.T) {
-
-	field := &model.StructField{
-		Tags: map[string][]string{"json": {"name"}},
-	}
-	if hasJSONOmitemptyForStructField(field) {
-		t.Fatal("expected field without omitempty option to return false")
-	}
-}

@@ -17,6 +17,7 @@ func (r *transportRenderer) RenderTransportOptions() (err error) {
 
 	srcFile := NewSrcFile(filepath.Base(r.outDir))
 	srcFile.ImportName(PackageFiber, "fiber")
+	srcFile.ImportName(PackageSlog, "slog")
 	srcFile.ImportName(PackageUUID, "uuid")
 	srcFile.ImportName(PackageTime, "time")
 	srcFile.ImportName(PackageContext, "context")
@@ -45,6 +46,15 @@ func (r *transportRenderer) renderOptionsTypes(srcFile *GoFile) {
 	srcFile.Line().Type().Id("Option").Func().Params(Id("srv").Op("*").Id("Server"))
 	srcFile.Type().Id("Handler").Op("=").Qual(PackageFiber, "Handler")
 	srcFile.Type().Id("ErrorHandler").Func().Params(Err().Error()).Params(Error())
+	if r.hasWS() {
+		srcFile.Line()
+		// WSOriginPolicy — серверная политика Origin для WS-handshake (CSWSH).
+		srcFile.Type().Id("WSOriginPolicy").Int()
+		srcFile.Line().Const().Op("(").
+			Line().Id("WSOriginSame").Id("WSOriginPolicy").Op("=").Iota().
+			Line().Id("WSOriginAllowAll").
+			Op(")")
+	}
 }
 
 func (r *transportRenderer) renderOptionsService(srcFile *GoFile) {
@@ -54,9 +64,9 @@ func (r *transportRenderer) renderOptionsService(srcFile *GoFile) {
 		Id("Option").
 		Block(
 			Return(Func().Params(Id("srv").Op("*").Id("Server")).Block(
-				If(Id("srv").Dot("srvHTTP").Op("!=").Nil()).Block(
-					Id("svc").Dot("SetRoutes").Call(Id("srv").Dot("Fiber").Call()),
-				),
+				Id("srv").Dot("wire").Op("=").Append(Id("srv").Dot("wire"), Func().Params().Block(
+					Id("svc").Dot("SetRoutes").Call(Id("srv").Dot("srvHTTP")),
+				)),
 			)),
 		)
 }
@@ -75,18 +85,18 @@ func (r *transportRenderer) renderOptionsForContracts(srcFile *GoFile) {
 			srcFile.Line().Func().Id(contract.Name).
 				Params(Id("svc").Qual(contract.PkgPath, contract.Name)).
 				Id("Option").
-				Block(
-					Return(Func().Params(Id("srv").Op("*").Id("Server")).Block(
-						If(Id("srv").Dot("srvHTTP").Op("!=").Nil()).BlockFunc(func(gr *Group) {
-							gr.Id("httpSvc").Op(":=").Id("new" + contract.Name).Call(Id("svc"))
-							gr.Id("srv").Dot("http" + contract.Name).Op("=").Id("httpSvc")
-							if model.ContractHasSSE(r.project, contract) || model.ContractHasWS(r.project, contract) {
-								gr.Id("httpSvc").Dot("srv").Op("=").Id("srv")
-							}
-							gr.Id("httpSvc").Dot("SetRoutes").Call(Id("srv").Dot("Fiber").Call())
-						}),
-					)),
-				)
+				BlockFunc(func(bg *Group) {
+					bg.Return(Func().Params(Id("srv").Op("*").Id("Server")).BlockFunc(func(gr *Group) {
+						gr.Id("httpSvc").Op(":=").Id("new" + contract.Name).Call(Id("svc"))
+						gr.Id("srv").Dot("http" + contract.Name).Op("=").Id("httpSvc")
+						// httpSvc.srv нужен всем контрактам: route-level in-flight
+						// в SetRoutes читает http.srv.inFlightMiddleware безусловно.
+						gr.Id("httpSvc").Dot("srv").Op("=").Id("srv")
+						gr.Id("srv").Dot("wire").Op("=").Append(Id("srv").Dot("wire"), Func().Params().Block(
+							Id("httpSvc").Dot("SetRoutes").Call(Id("srv").Dot("srvHTTP")),
+						))
+					}))
+				})
 			continue
 		}
 		if hasJSONRPC {
@@ -94,34 +104,32 @@ func (r *transportRenderer) renderOptionsForContracts(srcFile *GoFile) {
 			srcFile.Line().Func().Id(contract.Name).
 				Params(Id("svc").Qual(contract.PkgPath, contract.Name)).
 				Id("Option").
-				Block(
-					Return(Func().Params(Id("srv").Op("*").Id("Server")).Block(
-						If(Id("srv").Dot("srvHTTP").Op("!=").Nil()).BlockFunc(func(gr *Group) {
-							gr.Id("httpSvc").Op(":=").Id("new" + contract.Name).Call(Id("svc"))
-							gr.Id("srv").Dot("http" + contract.Name).Op("=").Id("httpSvc")
-							gr.Id("httpSvc").Dot("srv").Op("=").Id("srv")
-							gr.Id("httpSvc").Dot("SetRoutes").Call(Id("srv").Dot("Fiber").Call())
-						}),
-					)),
-				)
+				BlockFunc(func(bg *Group) {
+					bg.Return(Func().Params(Id("srv").Op("*").Id("Server")).BlockFunc(func(gr *Group) {
+						gr.Id("httpSvc").Op(":=").Id("new" + contract.Name).Call(Id("svc"))
+						gr.Id("srv").Dot("http" + contract.Name).Op("=").Id("httpSvc")
+						gr.Id("httpSvc").Dot("srv").Op("=").Id("srv")
+						gr.Id("srv").Dot("wire").Op("=").Append(Id("srv").Dot("wire"), Func().Params().Block(
+							Id("httpSvc").Dot("SetRoutes").Call(Id("srv").Dot("srvHTTP")),
+						))
+					}))
+				})
 			continue
 		}
 		srcFile.ImportName(contract.PkgPath, filepath.Base(contract.PkgPath))
 		srcFile.Line().Func().Id(contract.Name).
 			Params(Id("svc").Qual(contract.PkgPath, contract.Name)).
 			Id("Option").
-			Block(
-				Return(Func().Params(Id("srv").Op("*").Id("Server")).Block(
-					If(Id("srv").Dot("srvHTTP").Op("!=").Nil()).BlockFunc(func(gr *Group) {
-						gr.Id("httpSvc").Op(":=").Id("new" + contract.Name).Call(Id("svc"))
-						gr.Id("srv").Dot("http" + contract.Name).Op("=").Id("httpSvc")
-						if model.ContractHasSSE(r.project, contract) || model.ContractHasWS(r.project, contract) {
-							gr.Id("httpSvc").Dot("srv").Op("=").Id("srv")
-						}
-						gr.Id("httpSvc").Dot("SetRoutes").Call(Id("srv").Dot("Fiber").Call())
-					}),
-				)),
-			)
+			BlockFunc(func(bg *Group) {
+				bg.Return(Func().Params(Id("srv").Op("*").Id("Server")).BlockFunc(func(gr *Group) {
+					gr.Id("httpSvc").Op(":=").Id("new" + contract.Name).Call(Id("svc"))
+					gr.Id("srv").Dot("http" + contract.Name).Op("=").Id("httpSvc")
+					gr.Id("httpSvc").Dot("srv").Op("=").Id("srv")
+					gr.Id("srv").Dot("wire").Op("=").Append(Id("srv").Dot("wire"), Func().Params().Block(
+						Id("httpSvc").Dot("SetRoutes").Call(Id("srv").Dot("srvHTTP")),
+					))
+				}))
+			})
 	}
 }
 
@@ -273,6 +281,14 @@ func (r *transportRenderer) renderOptionsConfig(srcFile *GoFile) {
 					Id("srv").Dot("maxWSMessageSize").Op("=").Id("n"),
 				)),
 			)
+		srcFile.Line().Func().Id("WithWSOriginPolicy").
+			Params(Id("policy").Id("WSOriginPolicy")).
+			Id("Option").
+			Block(
+				Return(Func().Params(Id("srv").Op("*").Id("Server")).Block(
+					Id("srv").Dot("wsOriginSame").Op("=").Id("policy").Op("==").Id("WSOriginSame"),
+				)),
+			)
 	}
 	if r.hasSSE() {
 		srcFile.Line().Func().Id("MaxSSEConnections").
@@ -308,12 +324,16 @@ func (r *transportRenderer) renderOptionsTimeouts(srcFile *GoFile) {
 			)),
 		)
 	if r.hasWS() || r.hasSSE() {
+		// StreamWriteTimeout задаёт дедлайн записи стрима; значения ниже
+		// 1s отклоняются с предупреждением — дедлайн короче не имеет смысла,
+		// а «0 = без дедлайна» вернул бы вечную запись в чужой сокет.
 		srcFile.Line().Func().Id("StreamWriteTimeout").
 			Params(Id("timeout").Qual(PackageTime, "Duration")).
 			Id("Option").
 			Block(
 				Return(Func().Params(Id("srv").Op("*").Id("Server")).Block(
-					If(Id("timeout").Op("<").Lit(0)).Block(
+					If(Id("timeout").Op("<").Qual(PackageTime, "Second")).Block(
+						Qual(PackageSlog, "Warn").Call(Lit("stream write timeout below 1s minimum, keeping previous value"), Qual(PackageSlog, "Duration").Call(Lit("requested"), Id("timeout"))),
 						Return(),
 					),
 					Id("srv").Dot("streamWriteTimeout").Op("=").Id("timeout"),
@@ -321,11 +341,18 @@ func (r *transportRenderer) renderOptionsTimeouts(srcFile *GoFile) {
 			)
 	}
 	if r.hasSSE() {
+		// SetSSEHeartbeat задаёт интервал heartbeat SSE-стрима; значения ниже
+		// 1s отклоняются с предупреждением — интервал короче генерирует шум
+		// вместо индикации живости.
 		srcFile.Line().Func().Id("SetSSEHeartbeat").
 			Params(Id("interval").Qual(PackageTime, "Duration")).
 			Id("Option").
 			Block(
 				Return(Func().Params(Id("srv").Op("*").Id("Server")).Block(
+					If(Id("interval").Op("<").Qual(PackageTime, "Second")).Block(
+						Qual(PackageSlog, "Warn").Call(Lit("sse heartbeat below 1s minimum, keeping previous value"), Qual(PackageSlog, "Duration").Call(Lit("requested"), Id("interval"))),
+						Return(),
+					),
 					Id("srv").Dot("sseHeartbeat").Op("=").Id("interval"),
 				)),
 			)
@@ -363,8 +390,6 @@ func (r *transportRenderer) renderOptionsHeaders(srcFile *GoFile) {
 						Id("value").Op("=").Qual(PackageUUID, "New").Call().Dot("String").Call(),
 					),
 					Return(Id("Header").Block(Dict{
-						Id("SpanKey"):       Lit("requestID"),
-						Id("SpanValue"):     Id("value"),
 						Id("ResponseKey"):   Id("headerName"),
 						Id("ResponseValue"): Id("value"),
 						Id("LogKey"):        Lit("requestID"),
@@ -390,9 +415,9 @@ func (r *transportRenderer) renderOptionsUse(srcFile *GoFile) {
 		Id("Option").
 		Block(
 			Return(Func().Params(Id("srv").Op("*").Id("Server")).Block(
-				If(Id("srv").Dot("srvHTTP").Op("!=").Nil()).Block(
+				Id("srv").Dot("wire").Op("=").Append(Id("srv").Dot("wire"), Func().Params().Block(
 					Id("srv").Dot("srvHTTP").Dot("Use").Call(Id("args").Op("...")),
-				),
+				)),
 			)),
 		)
 }

@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"tgp/internal/model"
+	"tgp/internal/tags"
 )
 
 func TestRenderTransportLimits_NormalizeClientID(t *testing.T) {
@@ -18,6 +19,9 @@ func TestRenderTransportLimits_NormalizeClientID(t *testing.T) {
 	renderer := NewTransportRenderer(project, dir)
 	if err := renderer.RenderTransportLimits(); err != nil {
 		t.Fatalf("RenderTransportLimits: %v", err)
+	}
+	if err := renderer.RenderTransportServer(); err != nil {
+		t.Fatalf("RenderTransportServer: %v", err)
 	}
 	content, err := os.ReadFile(filepath.Join(dir, "limits.go"))
 	if err != nil {
@@ -262,5 +266,38 @@ func TestRenderTransportServer_SSEConnectionDefaults(t *testing.T) {
 		if !strings.Contains(source, fragment) {
 			t.Fatalf("missing %q in:\n%s", fragment, source)
 		}
+	}
+}
+
+func TestRenderTransportLimits_SubjectClientID(t *testing.T) {
+
+	project := transportServerTestProject()
+	project.Annotations = tags.DocTags{"security": "http:bearer:JWT|jwks=/jwks/{sub}/.well-known/keys"}
+	dir := filepath.Join(t.TempDir(), "transport")
+	renderer := NewTransportRenderer(project, dir)
+	if err := renderer.RenderTransportLimits(); err != nil {
+		t.Fatalf("RenderTransportLimits: %v", err)
+	}
+	if err := renderer.RenderTransportServer(); err != nil {
+		t.Fatalf("RenderTransportServer: %v", err)
+	}
+	content, err := os.ReadFile(filepath.Join(dir, "limits.go"))
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	source := string(content)
+	if !strings.Contains(source, "func subjectClientID(subject string) (id string)") {
+		t.Fatalf("expected subjectClientID helper:\n%s", source)
+	}
+	if !strings.Contains(source, `"sub:%08x"`) {
+		t.Fatalf("long subject must collapse into stable sub tag:\n%s", source)
+	}
+
+	serverSource := mustReadFile(t, filepath.Join(dir, "server.go"))
+	if !strings.Contains(serverSource, "srv.boundClientID(subjectClientID(subject))") {
+		t.Fatalf("post-auth clientID must come from subjectClientID:\n%s", serverSource)
+	}
+	if strings.Contains(serverSource, "srv.boundClientID(normalizeClientID(subject))") {
+		t.Fatalf("normalizeClientID must not collapse subjects into invalid bucket:\n%s", serverSource)
 	}
 }

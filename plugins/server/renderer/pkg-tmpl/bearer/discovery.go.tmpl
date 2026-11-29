@@ -3,13 +3,29 @@ package bearer
 
 import (
 	"context"
+{{- if not .JWKSParams}}
 	"encoding/json"
+{{- end}}
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
+{{- if not .JWKSParams}}
 	"strings"
+{{- end}}
 )
+{{if .JWKSParams}}
 
+func (verifier *Verifier) fetchKeysFor(ctx context.Context, path string) (keys subjectKeys, err error) {
+
+	var keyMap map[string]any
+	if keyMap, err = verifier.fetchKeys(ctx, verifier.cfg.AuthorizationServer+path); err != nil {
+		return
+	}
+	keys = subjectKeys{keys: keyMap}
+	return
+}
+{{else}}
 type discovery struct {
 	Issuer  string `json:"issuer"`
 	JWKSURI string `json:"jwks_uri"`
@@ -55,10 +71,10 @@ func (verifier *Verifier) discoverRFC(ctx context.Context) (jwksURI string, issu
 	return
 }
 
-func (verifier *Verifier) fetchDiscovery(ctx context.Context, url string) (cfg discovery, err error) {
+func (verifier *Verifier) fetchDiscovery(ctx context.Context, rawURL string) (cfg discovery, err error) {
 
 	var body []byte
-	if body, err = verifier.get(ctx, url); err != nil {
+	if body, err = verifier.get(ctx, rawURL); err != nil {
 		return
 	}
 	if err = json.Unmarshal(body, &cfg); err != nil {
@@ -66,26 +82,44 @@ func (verifier *Verifier) fetchDiscovery(ctx context.Context, url string) (cfg d
 	}
 	return
 }
+{{end}}
 
-func (verifier *Verifier) get(ctx context.Context, url string) (body []byte, err error) {
+func (verifier *Verifier) get(ctx context.Context, rawURL string) (body []byte, err error) {
 
+	pinned, parseErr := url.Parse(rawURL)
+	if parseErr != nil || pinned.Host == "" {
+		err = fmt.Errorf("bearer: invalid URL %s", rawURL)
+		return
+	}
+	
+	
+	pinnedClient := *verifier.cfg.Client
+	pinnedClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if req.URL.Host != pinned.Host || req.URL.Scheme != pinned.Scheme {
+			return http.ErrUseLastResponse
+		}
+		if len(via) >= 10 {
+			return fmt.Errorf("bearer: stopped after 10 redirects")
+		}
+		return nil
+	}
 	var req *http.Request
-	if req, err = http.NewRequestWithContext(ctx, http.MethodGet, url, nil); err != nil {
+	if req, err = http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil); err != nil {
 		return
 	}
 	var resp *http.Response
-	if resp, err = verifier.cfg.Client.Do(req); err != nil {
-		err = fmt.Errorf("bearer: GET %s: %w", url, err)
+	if resp, err = pinnedClient.Do(req); err != nil {
+		err = fmt.Errorf("bearer: GET %s: %w", rawURL, err)
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	if body, err = io.ReadAll(io.LimitReader(resp.Body, 1<<20)); err != nil {
-		err = fmt.Errorf("bearer: read %s: %w", url, err)
+		err = fmt.Errorf("bearer: read %s: %w", rawURL, err)
 		return
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		err = fmt.Errorf("bearer: GET %s: status %d", url, resp.StatusCode)
+		err = fmt.Errorf("bearer: GET %s: status %d", rawURL, resp.StatusCode)
 	}
 	return
 }

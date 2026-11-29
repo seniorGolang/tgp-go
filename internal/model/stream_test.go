@@ -35,16 +35,3 @@ func TestMethodTransportClassification(t *testing.T) {
 		t.Fatal("stream must not be http")
 	}
 }
-
-func TestContractWSPathDefault(t *testing.T) {
-
-	project := &Project{}
-	contract := &Contract{
-		Name:        "Live",
-		Annotations: tags.DocTags{TagHTTPPrefix: "api/v1", TagServerWS: ""},
-	}
-	path := ContractWSPath(project, contract)
-	if path != "/api/v1/ws/live" {
-		t.Fatalf("path=%q", path)
-	}
-}

@@ -15,31 +15,28 @@ import (
 
 type inputContextKey struct{}
 
-// InputBundle — inputResponses + requestState на retry.
 type InputBundle struct {
 	Responses map[string]any
 	State     string
+
+	Revealed json.RawMessage
 }
 
-// InputRequired — доменная ошибка → resultType input_required.
 type InputRequired struct {
 	Requests map[string]any
 	State    string
 }
 
-// Error реализует error.
 func (e *InputRequired) Error() (text string) {
 
 	return "mcp input required"
 }
 
-// ErrInputRequired создаёт InputRequired.
 func ErrInputRequired(requests map[string]any, state string) (err error) {
 
 	return &InputRequired{Requests: requests, State: state}
 }
 
-// AsInputRequired извлекает InputRequired.
 func AsInputRequired(err error) (required *InputRequired, ok bool) {
 
 	if err == nil {
@@ -49,20 +46,17 @@ func AsInputRequired(err error) (required *InputRequired, ok bool) {
 	return
 }
 
-// WithInput кладёт InputBundle в context.
 func WithInput(ctx context.Context, bundle InputBundle) (out context.Context) {
 
 	return context.WithValue(ctx, inputContextKey{}, bundle)
 }
 
-// InputFromContext читает InputBundle.
 func InputFromContext(ctx context.Context) (bundle InputBundle, ok bool) {
 
 	bundle, ok = ctx.Value(inputContextKey{}).(InputBundle)
 	return
 }
 
-// SealState подписывает opaque state HMAC-SHA256.
 func SealState(key []byte, payload any, ttl time.Duration) (state string, err error) {
 
 	body := map[string]any{
@@ -80,7 +74,6 @@ func SealState(key []byte, payload any, ttl time.Duration) (state string, err er
 	return
 }
 
-// OpenState проверяет и раскрывает state.
 func OpenState(key []byte, state string) (payload json.RawMessage, err error) {
 
 	parts := splitState(state)
@@ -132,7 +125,6 @@ func splitState(state string) (parts []string) {
 	return []string{state[:idx], state[idx+1:]}
 }
 
-// CallToolResultFromInputRequired строит wire result.
 func CallToolResultFromInputRequired(required *InputRequired) (result CallToolResult) {
 
 	result.ResultType = ResultInputRequired
@@ -141,7 +133,6 @@ func CallToolResultFromInputRequired(required *InputRequired) (result CallToolRe
 	return
 }
 
-// RequireCapabilitiesForInput проверяет, что клиент объявил capabilities для inputRequests.
 func RequireCapabilitiesForInput(meta RequestMeta, required *InputRequired) (err error) {
 
 	if required == nil {

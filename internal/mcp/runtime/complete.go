@@ -9,33 +9,27 @@ const (
 	RefResource = "ref/resource"
 )
 
-// CompletionRef — ref в completion/complete (ref/prompt | ref/resource).
 type CompletionRef struct {
 	Type string `json:"type"`
 	Name string `json:"name,omitempty"`
 	URI  string `json:"uri,omitempty"`
 }
 
-// CompleteArgument — argument в completion/complete.
 type CompleteArgument struct {
 	Name  string `json:"name"`
 	Value string `json:"value"`
 }
 
-// CompleteContext — context в completion/complete.
 type CompleteContext struct {
 	Arguments map[string]string `json:"arguments,omitempty"`
 }
 
-// Completion — объект completion в результате completion/complete.
 type Completion struct {
 	Values  []string `json:"values"`
 	Total   int      `json:"total,omitempty"`
 	HasMore bool     `json:"hasMore,omitempty"`
 }
 
-// ResolveCompletionRefKey извлекает wire-ключ маршрутизации completion/complete.
-// ref/prompt → name; ref/resource → uri.
 func ResolveCompletionRefKey(ref CompletionRef) (key string, err error) {
 
 	switch strings.TrimSpace(ref.Type) {

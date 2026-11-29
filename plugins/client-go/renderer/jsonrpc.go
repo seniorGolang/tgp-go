@@ -82,7 +82,9 @@ func (gen *jsonrpcGenerator) renderClient(outDir, _jsonPkg string) (err error) {
 			bg.Id("optsPrepared").Op(":=").Id("prepareOpts").Call(Id("opts"))
 			bg.If(Id("optsPrepared").Dot("clientHTTP").Op("==").Nil()).BlockFunc(
 				func(ig *Group) {
+					ig.Id("dialer").Op(":=").Op("&").Qual(PackageNet, "Dialer").Values(Dict{Id("Timeout"): Lit(10).Op("*").Qual(PackageTime, "Second"), Id("KeepAlive"): Lit(30).Op("*").Qual(PackageTime, "Second")})
 					ig.Id("defaultTransport").Op(":=").Op("&").Qual(PackageHTTP, "Transport").Values(Dict{
+						Id("DialContext"):           Id("dialer").Dot("DialContext"),
 						Id("DisableKeepAlives"):     False(),
 						Id("ExpectContinueTimeout"): Lit(1).Op("*").Qual(PackageTime, "Second"),
 						Id("ForceAttemptHTTP2"):     True(),
@@ -114,7 +116,9 @@ func (gen *jsonrpcGenerator) renderClient(outDir, _jsonPkg string) (err error) {
 					ig.If(List(Id("transport"), Id("ok")).Op(":=").Id("httpTransportOf").Call(Id(pkgClient).Dot("httpClient").Dot("Transport")).Op(";").Id("ok")).Block(
 						Id("transport").Dot("TLSClientConfig").Op("=").Id(pkgClient).Dot("options").Dot("tlsConfig"),
 					).Else().If(Id(pkgClient).Dot("httpClient").Dot("Transport").Op("==").Nil()).Block(
+						Id("tlsDialer").Op(":=").Op("&").Qual(PackageNet, "Dialer").Values(Dict{Id("Timeout"): Lit(10).Op("*").Qual(PackageTime, "Second"), Id("KeepAlive"): Lit(30).Op("*").Qual(PackageTime, "Second")}),
 						Id(pkgClient).Dot("httpClient").Dot("Transport").Op("=").Op("&").Qual(PackageHTTP, "Transport").Values(Dict{
+							Id("DialContext"):           Id("tlsDialer").Dot("DialContext"),
 							Id("DisableKeepAlives"):     False(),
 							Id("ExpectContinueTimeout"): Lit(1).Op("*").Qual(PackageTime, "Second"),
 							Id("ForceAttemptHTTP2"):     True(),
@@ -156,7 +160,8 @@ func (gen *jsonrpcGenerator) renderError(outDir, jsonPkg string) (err error) {
 	srcFile.ImportName(PackageStrconv, "strconv")
 
 	srcFile.Line().Type().Id("RPCError").Struct(
-		Id("Code").Int().Tag(map[string]string{keyJSON: jsonTagCode}),
+		// CodeNum — чтобы метод Code() не коллидировал с полем (тег json не меняется).
+		Id("CodeNum").Int().Tag(map[string]string{keyJSON: jsonTagCode}),
 		Id("Message").String().Tag(map[string]string{keyJSON: jsonTagMessage}),
 		Id("Data").Qual(jsonPkg, "RawMessage").Tag(map[string]string{keyJSON: jsonTagDataOmitempty}),
 		Id("RawBytes").Qual(jsonPkg, "RawMessage").Tag(map[string]string{keyJSON: "-"}),
@@ -166,13 +171,21 @@ func (gen *jsonrpcGenerator) renderError(outDir, jsonPkg string) (err error) {
 		Return(Id("e").Dot("RawBytes")),
 	)
 
+	srcFile.Line().Func().Params(Id("e").Op("*").Id("RPCError")).Id("Code").Params().Params(Id("code").Int()).Block(
+		Return(Id("e").Dot("CodeNum")),
+	)
+
 	srcFile.Line().Func().Params(Id("e").Op("*").Id("RPCError")).Id("Error").Params().Params(String()).Block(
-		Return(Qual(PackageStrconv, "Itoa").Call(Id("e").Dot("Code")).Op("+").Lit(": ").Op("+").Id("e").Dot("Message")),
+		Return(Qual(PackageStrconv, "Itoa").Call(Id("e").Dot("CodeNum")).Op("+").Lit(": ").Op("+").Id("e").Dot("Message")),
 	)
 
 	srcFile.Line().Type().Id("HTTPError").Struct(
-		Id("Code").Int(),
+		Id("CodeNum").Int(),
 		Id("err").Error(),
+	)
+
+	srcFile.Line().Func().Params(Id("e").Op("*").Id("HTTPError")).Id("Code").Params().Params(Id("code").Int()).Block(
+		Return(Id("e").Dot("CodeNum")),
 	)
 
 	srcFile.Line().Func().Params(Id("e").Op("*").Id("HTTPError")).Id("Error").Params().Params(String()).Block(
@@ -403,8 +416,8 @@ func (gen *jsonrpcGenerator) renderInternal(outDir, jsonPkg string) (err error) 
 						Id("errorMsg").Op("=").Id("httpResponse").Dot("Status"),
 					)
 					sg.Return(Nil(), Op("&").Id("HTTPError").Values(Dict{
-						Id("Code"): Id("httpResponse").Dot("StatusCode"),
-						Id("err"):  Qual(PackageFmt, "Errorf").Call(Lit("rpc call %v() on %v status code: %v. %v"), Id("request").Dot("Method"), Id("httpRequest").Dot("URL").Dot("String").Call(), Id("httpResponse").Dot("StatusCode"), Id("errorMsg")),
+						Id("CodeNum"): Id("httpResponse").Dot("StatusCode"),
+						Id("err"):     Qual(PackageFmt, "Errorf").Call(Lit("rpc call %v() on %v status code: %v. %v"), Id("request").Dot("Method"), Id("httpRequest").Dot("URL").Dot("String").Call(), Id("httpResponse").Dot("StatusCode"), Id("errorMsg")),
 					}))
 				},
 			)
@@ -494,8 +507,8 @@ func (gen *jsonrpcGenerator) renderInternal(outDir, jsonPkg string) (err error) 
 						Id("errorMsg").Op("=").Id("httpResponse").Dot("Status"),
 					)
 					sg.Return(Nil(), Op("&").Id("HTTPError").Values(Dict{
-						Id("Code"): Id("httpResponse").Dot("StatusCode"),
-						Id("err"):  Qual(PackageFmt, "Errorf").Call(Lit("rpc batch call on %v status code: %v. %v"), Id("httpRequest").Dot("URL").Dot("String").Call(), Id("httpResponse").Dot("StatusCode"), Id("errorMsg")),
+						Id("CodeNum"): Id("httpResponse").Dot("StatusCode"),
+						Id("err"):     Qual(PackageFmt, "Errorf").Call(Lit("rpc batch call on %v status code: %v. %v"), Id("httpRequest").Dot("URL").Dot("String").Call(), Id("httpResponse").Dot("StatusCode"), Id("errorMsg")),
 					}))
 				},
 			)
@@ -732,9 +745,14 @@ func (gen *jsonrpcGenerator) renderHTTP2Curl(outDir string) (err error) {
 	srcFile.ImportName(PackageHTTP, "http")
 	srcFile.ImportName(PackageSort, "sort")
 	srcFile.ImportName(PackageStrings, "strings")
+	srcFile.ImportName(PackageStdJSON, "json")
 
 	srcFile.Line().Type().Id("CurlCommand").Struct(
 		Id("slice").Index().String(),
+	)
+
+	srcFile.Line().Var().Id("sensitiveKeyPatterns").Op("=").Index().String().Values(
+		Lit("token"), Lit("key"), Lit("secret"), Lit("password"), Lit("authorization"), Lit("account"), Lit("amount"), Lit("cookie"), Lit("session"), Lit("ref"),
 	)
 
 	srcFile.Line().Func().Id("ToCurl").Params(Id("req").Op("*").Qual(PackageHTTP, "Request")).Params(Id("command").Op("*").Id("CurlCommand"), Id("err").Error()).BlockFunc(
@@ -748,11 +766,12 @@ func (gen *jsonrpcGenerator) renderHTTP2Curl(outDir string) (err error) {
 						Id("command").Dot("append").Call(Lit("-d"), Id("bashEscape").Call(Lit("<stream>"))),
 					).Else().BlockFunc(func(eg *Group) {
 						eg.Var().Id("bodyReader").Qual(PackageIO, "ReadCloser")
-						eg.If(List(Id("bodyReader"), Id("err")).Op("=").Id("req").Dot("GetBody").Call().Op(";").Id("err").Op("!=").Nil()).Block(Return())
+						eg.If(List(Id("bodyReader"), Id("err")).Op("=").Id("req").Dot("GetBody").Call().Op(";").Err().Op("!=").Nil()).Block(Return())
 						eg.Defer().Id("bodyReader").Dot("Close").Call()
 						eg.Var().Id("body").Index().Byte()
-						eg.If(List(Id("body"), Id("err")).Op("=").Qual(PackageIO, "ReadAll").Call(Qual(PackageIO, "LimitReader").Call(Id("bodyReader"), Lit(64<<10))).Op(";").Id("err").Op("!=").Nil()).Block(Return())
-						eg.Id("command").Dot("append").Call(Lit("-d"), Id("bashEscape").Call(String().Call(Id("body"))))
+						eg.If(List(Id("body"), Err()).Op("=").Qual(PackageIO, "ReadAll").Call(Qual(PackageIO, "LimitReader").Call(Id("bodyReader"), Lit(64<<10))).Op(";").Err().Op("!=").Nil()).Block(Return())
+						eg.Id("bodyText").Op(":=").Id("maskedBodyText").Call(Id("req").Dot("Header").Dot("Get").Call(Lit("Content-Type")), Id("body"))
+						eg.Id("command").Dot("append").Call(Lit("-d"), Id("bashEscape").Call(Id("bodyText")))
 					})
 				},
 			)
@@ -762,15 +781,77 @@ func (gen *jsonrpcGenerator) renderHTTP2Curl(outDir string) (err error) {
 			)
 			bg.Qual(PackageSort, "Strings").Call(Id("keys"))
 			bg.For(List(Id("_"), Id("k")).Op(":=").Range().Id("keys")).BlockFunc(func(hg *Group) {
-				hg.Id("value").Op(":=").Qual(PackageStrings, "Join").Call(Id("req").Dot("Header").Index(Id("k")), Lit(" "))
-				hg.If(Qual(PackageStrings, "EqualFold").Call(Id("k"), Lit("Authorization"))).Block(
-					Id("value").Op("=").Lit("Bearer ***"),
-				)
+				hg.Id("value").Op(":=").Id("maskedHeaderValue").Call(Id("k"), Qual(PackageStrings, "Join").Call(Id("req").Dot("Header").Index(Id("k")), Lit(" ")))
 				hg.Id("command").Dot("append").Call(Lit("-H"), Id("bashEscape").Call(Qual(PackageFmt, "Sprintf").Call(Lit("%s: %s"), Id("k"), Id("value"))))
 			})
 			bg.Id("command").Dot("append").Call(Id("bashEscape").Call(Id("req").Dot("URL").Dot("String").Call()))
 			bg.Return()
 		})
+
+	srcFile.Line().Func().Id("maskedHeaderValue").Params(Id("key").String(), Id("value").String()).Params(Id("masked").String()).Block(
+		Id("masked").Op("=").Id("value"),
+		If(Id("isSensitiveKey").Call(Id("key"))).Block(
+			Id("masked").Op("=").Lit("***"),
+		),
+		Return(),
+	)
+
+	// maskedBodyText никогда не рвёт curl: нечитаемый JSON — фиксированный
+	// плейсхолдер, а не ошибка, теряющая всю команду.
+	srcFile.Line().Func().Id("maskedBodyText").Params(Id("contentType").String(), Id("body").Index().Byte()).Params(Id("text").String()).BlockFunc(
+		func(bg *Group) {
+			bg.Id("text").Op("=").String().Call(Id("body"))
+			bg.If(Op("!").Qual(PackageStrings, "Contains").Call(Qual(PackageStrings, "ToLower").Call(Id("contentType")), Lit("json"))).Block(
+				Return(),
+			)
+			bg.Var().Id("payload").Map(String()).Any()
+			bg.If(Err().Op(":=").Qual(PackageStdJSON, "Unmarshal").Call(Id("body"), Op("&").Id("payload")).Op(";").Err().Op("!=").Nil()).Block(
+				Id("text").Op("=").Lit("<body masked>"),
+				Return(),
+			)
+			bg.Id("maskSensitiveMap").Call(Id("payload"))
+			bg.List(Id("raw"), Id("marshalErr")).Op(":=").Qual(PackageStdJSON, "Marshal").Call(Id("payload"))
+			bg.If(Id("marshalErr").Op("!=").Nil()).Block(
+				Id("text").Op("=").Lit("<body masked>"),
+				Return(),
+			)
+			bg.Id("text").Op("=").String().Call(Id("raw"))
+			bg.Return()
+		},
+	)
+
+	srcFile.Line().Func().Id("isSensitiveKey").Params(Id("key").String()).Params(Id("sensitive").Bool()).BlockFunc(
+		func(bg *Group) {
+			bg.Var().Id("lower").Op("=").Qual(PackageStrings, "ToLower").Call(Id("key"))
+			bg.For(List(Id("_"), Id("pattern")).Op(":=").Range().Id("sensitiveKeyPatterns")).Block(
+				If(Qual(PackageStrings, "Contains").Call(Id("lower"), Id("pattern"))).Block(
+					Id("sensitive").Op("=").True(),
+					Return(),
+				),
+			)
+			bg.Return()
+		},
+	)
+
+	srcFile.Line().Func().Id("maskSensitiveMap").Params(Id("payload").Map(String()).Any()).BlockFunc(
+		func(bg *Group) {
+			bg.For(List(Id("key"), Id("value")).Op(":=").Range().Id("payload")).BlockFunc(func(ig *Group) {
+				ig.If(List(Id("nested"), Id("ok")).Op(":=").Id("value").Op(".").Call(Map(String()).Any()).Op(";").Id("ok")).Block(
+					Id("maskSensitiveMap").Call(Id("nested")),
+				)
+				ig.If(List(Id("items"), Id("isArray")).Op(":=").Id("value").Op(".").Call(Index().Any()).Op(";").Id("isArray")).BlockFunc(func(rg *Group) {
+					rg.For(List(Id("_"), Id("item")).Op(":=").Range().Id("items")).BlockFunc(func(eg *Group) {
+						eg.If(List(Id("nested"), Id("ok")).Op(":=").Id("item").Op(".").Call(Map(String()).Any()).Op(";").Id("ok")).Block(
+							Id("maskSensitiveMap").Call(Id("nested")),
+						)
+					})
+				})
+				ig.If(Id("isSensitiveKey").Call(Id("key"))).Block(
+					Id("payload").Index(Id("key")).Op("=").Lit("***"),
+				)
+			})
+		},
+	)
 
 	srcFile.Line().Func().Params(Id("c").Op("*").Id("CurlCommand")).Id("append").Params(Id("newSlice").Op("...").String()).Block(
 		Id("c").Dot("slice").Op("=").Append(Id("c").Dot("slice"), Id("newSlice").Op("...")),

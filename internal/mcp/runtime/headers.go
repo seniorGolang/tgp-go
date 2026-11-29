@@ -20,14 +20,12 @@ const (
 	base64Suffix          = "?="
 )
 
-// HeaderValues — значения, извлечённые из body для сверки.
 type HeaderValues struct {
 	Method string
 	Name   string
 	Params map[string]string
 }
 
-// DecodeHeaderValue декодирует plain или =?base64?...?= значение.
 func DecodeHeaderValue(raw string) (value string, err error) {
 
 	raw = strings.TrimSpace(raw)
@@ -42,7 +40,6 @@ func DecodeHeaderValue(raw string) (value string, err error) {
 	return raw, nil
 }
 
-// EncodeHeaderValue кодирует значение при необходимости.
 func EncodeHeaderValue(value string) (encoded string) {
 
 	if needsHeaderEncoding(value) {
@@ -70,7 +67,6 @@ func needsHeaderEncoding(value string) (needed bool) {
 	return false
 }
 
-// ExtractBodyHeaderValues достаёт method/name из JSON-RPC body.
 func ExtractBodyHeaderValues(msg Message) (values HeaderValues, err error) {
 
 	values.Method = msg.Method
@@ -95,10 +91,6 @@ func ExtractBodyHeaderValues(msg Message) (values HeaderValues, err error) {
 	return
 }
 
-// ValidateRequestHeaders сверяет служебные MCP headers с body, если клиент
-// их прислал (план Н7.6 octoCPG): стандартные клиенты работают без них —
-// отсутствие заголовков не отказ; свои агенты продолжают слать, и для них
-// сверка сохраняется.
 func ValidateRequestHeaders(headers http.Header, msg Message, meta RequestMeta, paramHeaders map[string]string) (err error) {
 
 	versionHeader := strings.TrimSpace(headers.Get(HeaderProtocolVersion))
@@ -155,13 +147,11 @@ func ValidateRequestHeaders(headers http.Header, msg Message, meta RequestMeta, 
 	return nil
 }
 
-// supportedVersion сообщает, что версия протокола входит в принимаемый набор.
 func supportedVersion(version string) (ok bool) {
 
 	return slices.Contains(SupportedProtocolVersions, version)
 }
 
-// ParamHeadersFromArguments извлекает значения для Mcp-Param-* из arguments по schema x-mcp-header.
 func ParamHeadersFromArguments(arguments json.RawMessage, headerPaths map[string]string) (values map[string]string, err error) {
 
 	values = map[string]string{}

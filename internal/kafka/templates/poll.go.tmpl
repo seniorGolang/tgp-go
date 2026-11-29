@@ -7,7 +7,6 @@ import (
 	"github.com/twmb/franz-go/pkg/kgo"
 )
 
-// TopicHandler обрабатывает записи одного топика.
 type TopicHandler func(ctx context.Context, records []*kgo.Record) (err error)
 
 func groupRecordsByTopic(fetches kgo.Fetches) (byTopic map[string][]*kgo.Record) {

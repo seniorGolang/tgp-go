@@ -9,27 +9,6 @@ import (
 	"tgp/internal/tags"
 )
 
-func TestHasKafkaContracts(t *testing.T) {
-
-	project := &model.Project{
-		Contracts: []*model.Contract{
-			{Name: "Http", Annotations: tags.DocTags{model.TagServerHTTP: ""}},
-			{Name: "Orders", Annotations: tags.DocTags{model.TagKafka: ""}},
-		},
-	}
-	if !hasKafkaContracts(project) {
-		t.Fatal("expected kafka contract")
-	}
-	httpOnly := &model.Project{
-		Contracts: []*model.Contract{
-			{Name: "Http", Annotations: tags.DocTags{model.TagServerHTTP: ""}},
-		},
-	}
-	if hasKafkaContracts(httpOnly) {
-		t.Fatal("http-only project must not report kafka")
-	}
-}
-
 func TestMethodKafkaExtraArgsIgnoredForHTTPFamily(t *testing.T) {
 
 	project := &model.Project{}

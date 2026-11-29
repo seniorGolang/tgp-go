@@ -110,7 +110,7 @@ func slogLevel(level zerolog.Level) (l slog.Level) {
 
 	switch level {
 	case zerolog.Disabled:
-		return slog.Level(999) // Максимальный уровень, чтобы отключить логирование
+		return slog.Level(999) 
 	case zerolog.ErrorLevel, zerolog.FatalLevel, zerolog.PanicLevel:
 		return slog.LevelError
 	case zerolog.WarnLevel:

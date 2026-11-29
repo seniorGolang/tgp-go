@@ -140,3 +140,47 @@ func transportFiberTestProject() (project *model.Project) {
 	}
 	return project
 }
+
+func TestRenderTransportFiber_RESTErrorFunnel(t *testing.T) {
+
+	project := transportFiberTestProject()
+	dir := filepath.Join(t.TempDir(), "transport")
+
+	renderer := NewTransportRenderer(project, dir)
+	if err := renderer.RenderTransportFiber(); err != nil {
+		t.Fatalf("RenderTransportFiber: %v", err)
+	}
+
+	content, err := os.ReadFile(filepath.Join(dir, "fiber.go"))
+	if err != nil {
+		t.Fatalf("read generated file: %v", err)
+	}
+	source := string(content)
+
+	swapIdx := strings.Index(source, "requestErr = dual.ExternalError()")
+	coderIdx := strings.Index(source, "out = coder")
+	if swapIdx < 0 || coderIdx < 0 || swapIdx > coderIdx {
+		t.Fatalf("restErrorResponse must swap paired errors to their external form before status derivation, got:\n%s", source)
+	}
+	if strings.Contains(source, "restErrorBody") {
+		t.Fatalf("transport must not invent error bodies, got:\n%s", source)
+	}
+	if strings.Contains(source, "wireInternal") {
+		t.Fatalf("fiber transport must not carry the removed wireInternal flag, got:\n%s", source)
+	}
+	if strings.Count(source, "ErrorResponsesTotal") != 1 {
+		t.Fatalf("restErrorResponse must be the single metric increment point, got %d:\n%s", strings.Count(source, "ErrorResponsesTotal"), source)
+	}
+	if !strings.Contains(source, "func sendBadRequest(ftx fiber.Ctx, clientID string, cause error) (err error)") {
+		t.Fatalf("expected sendBadRequest helper, got:\n%s", source)
+	}
+	if !strings.Contains(source, `errBadRequestData("bad request")`) {
+		t.Fatalf("sendBadRequest must use fixed body, got:\n%s", source)
+	}
+	if !strings.Contains(source, "func sendUnsupportedMediaType(ftx fiber.Ctx, clientID string) (err error)") {
+		t.Fatalf("expected sendUnsupportedMediaType helper, got:\n%s", source)
+	}
+	if !strings.Contains(source, "errUnsupportedMediaType()") {
+		t.Fatalf("sendUnsupportedMediaType must route through errValidation code, got:\n%s", source)
+	}
+}

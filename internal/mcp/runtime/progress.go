@@ -6,18 +6,15 @@ import "context"
 
 type progressKey struct{}
 
-// ProgressSink принимает progress notifications для текущего request.
 type ProgressSink interface {
 	Progress(progress float64, total *float64, message string) (err error)
 }
 
-// WithProgressSink кладёт sink в context.
 func WithProgressSink(ctx context.Context, sink ProgressSink) (out context.Context) {
 
 	return context.WithValue(ctx, progressKey{}, sink)
 }
 
-// Progress отправляет notifications/progress если sink есть.
 func Progress(ctx context.Context, progress float64, total *float64, message string) (err error) {
 
 	sink, _ := ctx.Value(progressKey{}).(ProgressSink)

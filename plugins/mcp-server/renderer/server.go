@@ -19,7 +19,6 @@ func (r *Renderer) renderServer() (err error) {
 		Id("services").Id("serviceSet"),
 	)
 	source.Line()
-	source.Comment("New создаёт MCP Server (protocol 2026-07-28).")
 	source.Func().Id("New").Params(Id("options").Op("...").Id("Option")).Params(Id("server").Op("*").Id("Server")).BlockFunc(func(group *Group) {
 		group.Id("server").Op("=").Op("&").Id("Server").Values(Dict{
 			Id("engine"): Id("NewEngine").Call(Id("Implementation").Values(Dict{
@@ -55,14 +54,12 @@ func (r *Renderer) renderServer() (err error) {
 	})
 	source.Line()
 	if info.httpEnabled {
-		source.Comment("Handler возвращает Streamable HTTP handler.")
 		source.Func().Params(Id("server").Op("*").Id("Server")).Id("Handler").Params().Params(Id("handler").Qual("net/http", "Handler")).Block(
 			Return(Id("server").Dot("engine").Dot("Handler").Call()),
 		)
 		source.Line()
 	}
 	if info.stdioEnabled {
-		source.Comment("ServeStdio обслуживает MCP поверх stdin/stdout.")
 		source.Func().Params(Id("server").Op("*").Id("Server")).Id("ServeStdio").Params(Id("ctx").Qual("context", "Context")).Params(Id("err").Error()).Block(
 			Return(Id("server").Dot("engine").Dot("ServeStdio").Call(Id("ctx"), Qual("os", "Stdin"), Qual("os", "Stdout"))),
 		)

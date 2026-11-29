@@ -84,20 +84,18 @@ func TestRenderTransport_BearerWiring(t *testing.T) {
 		t.Fatal("denyBearer must branch on forbidden → 403")
 	}
 	wellKnownIdx := strings.Index(serverSource, "bearer.WellKnownPath")
-	secondPassIdx := strings.Index(serverSource, "for _, option := range options")
+	optionsIdx := strings.Index(serverSource, "for _, option := range options")
+	wireIdx := strings.Index(serverSource, "for _, wireFn := range srv.wire")
 	fiberNewIdx := strings.Index(serverSource, "fiber.New(srv.config)")
-	if wellKnownIdx < 0 || secondPassIdx < 0 || fiberNewIdx < 0 {
-		t.Fatalf("server.go missing New/options/well-known wiring:\n%s", serverSource)
+	if wellKnownIdx < 0 || optionsIdx < 0 || wireIdx < 0 || fiberNewIdx < 0 {
+		t.Fatalf("server.go missing New/options/wire/well-known wiring:\n%s", serverSource)
 	}
-	// First options pass is before fiber.New; second pass (and well-known) after.
-	firstPassIdx := secondPassIdx
-	secondPassIdx = strings.Index(serverSource[fiberNewIdx:], "for _, option := range options")
-	if secondPassIdx < 0 {
-		t.Fatalf("expected second options pass after fiber.New:\n%s", serverSource)
+	// Options run once, before fiber.New; deferred wiring (and well-known) after.
+	if optionsIdx > fiberNewIdx || wireIdx < fiberNewIdx || wellKnownIdx < wireIdx {
+		t.Fatalf("options must apply once before fiber.New; wire and well-known after:\n%s", serverSource)
 	}
-	secondPassIdx += fiberNewIdx
-	if firstPassIdx > fiberNewIdx || wellKnownIdx < secondPassIdx {
-		t.Fatalf("options must apply before and after fiber.New; well-known after second pass:\n%s", serverSource)
+	if strings.Count(serverSource, "for _, option := range options") != 1 {
+		t.Fatalf("options must run exactly once:\n%s", serverSource)
 	}
 
 	authSource := mustReadFile(t, filepath.Join(dir, "auth.go"))
@@ -601,6 +599,7 @@ type bearerVerifyFixture struct {
 	subject  string
 	kid      string
 	issuer   string
+	wantErr  bool
 }
 
 func renderBearerPackage(t *testing.T, security string) (root string, dir string, pub ed25519.PublicKey, priv ed25519.PrivateKey) {
@@ -666,6 +665,10 @@ func bearerVerifyTestSource(fixture bearerVerifyFixture) (source string) {
 	if fixture.issuer != "" {
 		issClaim = "\n\t\t\"iss\": \"" + fixture.issuer + "\","
 	}
+	wantVerifyErr := "false"
+	if fixture.wantErr {
+		wantVerifyErr = "true"
+	}
 	return `package bearer_test
 
 import (
@@ -700,13 +703,21 @@ func TestVerify(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	wantVerifyErr := ` + wantVerifyErr + `
+
 	verifier := bearer.NewVerifier(bearer.Config{
 		AuthorizationServer: "` + fixture.asURL + `",
 		Audience:            "` + fixture.audience + `",
 	})
 	got, gotClaims, err := verifier.Verify(context.Background(), raw)
 	if err != nil {
-		t.Fatalf("Verify: %v", err)
+		if !wantVerifyErr {
+			t.Fatalf("Verify: %v", err)
+		}
+		return
+	}
+	if wantVerifyErr {
+		t.Fatal("expected verify to fail: redirect must not be followed")
 	}
 	if got != "` + fixture.subject + `" {
 		t.Fatalf("subject=%q", got)
@@ -1034,4 +1045,41 @@ func TestStaleServesDuringRefresh(t *testing.T) {
 	}
 }
 `
+}
+
+func TestBearerPackage_JWKSRedirectPin(t *testing.T) {
+
+	root, dir, pub, priv := renderBearerPackage(t, "http:bearer:JWT|jwks=/jwks/:sub/.well-known/keys")
+	const (
+		subject  = "caller-1"
+		audience = "resource-1"
+		kid      = "key-1"
+	)
+
+	// Чужой хост отдаёт ВАЛИДНЫЙ JWKS: если бы редирект проследовали,
+	// Verify прошёл бы — тест требует отказа от перехода.
+	foreign := httptest.NewServer(jwksHandler(pub, kid))
+	t.Cleanup(foreign.Close)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/jwks/"+subject+"/.well-known/keys", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, foreign.URL+"/stolen", http.StatusFound)
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+
+	writeBearerGoMod(t, root)
+	testSrc := bearerVerifyTestSource(bearerVerifyFixture{
+		priv:     priv,
+		asURL:    server.URL,
+		audience: audience,
+		subject:  subject,
+		kid:      kid,
+		issuer:   "",
+		wantErr:  true,
+	})
+	if err := os.WriteFile(filepath.Join(dir, "bearer", "verifier_test.go"), []byte(testSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runBearerGoTest(t, root)
 }

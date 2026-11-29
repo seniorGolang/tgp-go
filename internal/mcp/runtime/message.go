@@ -9,7 +9,6 @@ import (
 	"fmt"
 )
 
-// Message — JSON-RPC 2.0 envelope.
 type Message struct {
 	JSONRPC string          `json:"jsonrpc"`
 	ID      json.RawMessage `json:"id,omitempty"`
@@ -19,14 +18,12 @@ type Message struct {
 	Error   *RPCError       `json:"error,omitempty"`
 }
 
-// RPCError — JSON-RPC error object.
 type RPCError struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
 	Data    any    `json:"data,omitempty"`
 }
 
-// IsNotification — сообщение без id.
 func (m Message) IsNotification() (ok bool) {
 
 	if len(m.ID) == 0 || bytes.Equal(m.ID, []byte("null")) {
@@ -35,13 +32,11 @@ func (m Message) IsNotification() (ok bool) {
 	return false
 }
 
-// IsRequest — method задан и это не response.
 func (m Message) IsRequest() (ok bool) {
 
 	return m.Method != "" && m.Result == nil && m.Error == nil
 }
 
-// DecodeMessage разбирает одно JSON-RPC сообщение; batch запрещён.
 func DecodeMessage(data []byte) (msg Message, err error) {
 
 	trimmed := bytes.TrimSpace(data)
@@ -66,7 +61,6 @@ func DecodeMessage(data []byte) (msg Message, err error) {
 	return
 }
 
-// EncodeMessage кодирует сообщение в одну строку без переносов.
 func EncodeMessage(msg Message) (data []byte, err error) {
 
 	if msg.JSONRPC == "" {
@@ -82,7 +76,6 @@ func EncodeMessage(msg Message) (data []byte, err error) {
 	return
 }
 
-// NewErrorMessage строит JSON-RPC error response.
 func NewErrorMessage(id json.RawMessage, code int, message string, data any) (msg Message) {
 
 	msg = Message{
@@ -96,7 +89,6 @@ func NewErrorMessage(id json.RawMessage, code int, message string, data any) (ms
 	return
 }
 
-// NewResultMessage строит JSON-RPC result response.
 func NewResultMessage(id json.RawMessage, result any) (msg Message, err error) {
 
 	var raw json.RawMessage
@@ -107,7 +99,6 @@ func NewResultMessage(id json.RawMessage, result any) (msg Message, err error) {
 	return
 }
 
-// NewNotification строит notification без id.
 func NewNotification(method string, params any) (msg Message, err error) {
 
 	var raw json.RawMessage

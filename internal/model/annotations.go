@@ -68,6 +68,7 @@ const (
 	TagHTTPEnableInlineSingle = "enableInlineSingle"
 	TagParamTags              = "tags"
 	TagRequired               = "required"
+	TagVersion                = "version"
 	TagLogger                 = "log"
 	TagMetrics                = "metrics"
 	TagTrace                  = "trace"

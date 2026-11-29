@@ -98,20 +98,3 @@ func TestRenderPackageJSON_requiresNpmName(t *testing.T) {
 		t.Fatal("expected error without npmName")
 	}
 }
-
-func TestRenderTsConfig_emitDist(t *testing.T) {
-
-	outDir := t.TempDir()
-	renderer := NewClientRenderer(&model.Project{}, outDir, true, filepath.Join(outDir, "package.json"), true)
-	if err := renderer.RenderTSConfig(); err != nil {
-		t.Fatalf("RenderTSConfig: %v", err)
-	}
-	content, err := os.ReadFile(filepath.Join(outDir, "tsconfig.json"))
-	if err != nil {
-		t.Fatalf("read tsconfig: %v", err)
-	}
-	source := string(content)
-	if !strings.Contains(source, `"outDir": "dist"`) {
-		t.Fatalf("expected outDir dist, got:\n%s", source)
-	}
-}

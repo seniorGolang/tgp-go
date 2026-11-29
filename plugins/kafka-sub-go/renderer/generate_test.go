@@ -55,7 +55,7 @@ func TestRenderAllSubscriber(t *testing.T) {
 	mustContain(t, filepath.Join(outDir, "subscriber.go"), "CloseAllowingRebalance")
 	mustContain(t, filepath.Join(outDir, "subscriber.go"), "kafka handler panic")
 	mustContain(t, filepath.Join(outDir, "options.go"), "func ShutdownTimeout")
-	mustContain(t, filepath.Join(outDir, "options.go"), "at-most-once")
+	mustContain(t, filepath.Join(outDir, "options.go"), "func CommitAuto() Option")
 	mustAllGenerated(t, outDir)
 	body, err := os.ReadFile(filepath.Join(outDir, "subscriber.go"))
 	if err != nil {

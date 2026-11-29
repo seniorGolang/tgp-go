@@ -79,10 +79,20 @@ func renderStreamHelperOpenWebSocket() (stmt *tsg.Statement) {
 
 func renderStreamHelperWebSocket() (stmt *tsg.Statement) {
 
-	params := streamHelperCommonParams(true)
+	// Двухфазный ack только для методов с non-chan результатом (как
+	// Subscribe(chan, count)); сервер стримов без ack шлёт единственный
+	// финальный id-кадр — без флага он съедается как ack, генератор ждёт
+	// второй кадр и завершается исключением по закрытию сокета.
+	// Опциональный и стоит последним: после signal?/onReady? обязательный
+	// параметр запрещён (TS1016), отсутствие трактуется как false.
+	expectsAck := tsg.NewStatement().ID("expectsAck").Optional().Colon().ID("boolean")
+	params := streamHelperCommonParams(true, expectsAck)
 	stmt = tsg.NewStatement()
 	stmt.Private()
-	stmt.AsyncGeneratorMethodGeneric("streamWebSocket", "T", params, tsg.NewStatement().ID("AsyncGenerator").Generic("T"), func(mg *tsg.Group) {
+	// Двухфазный протокол Go-клиента: первый id-фрейм — ack (результат
+	// подписки до начала потока), повторный — конец потока. Без двух фаз
+	// генератор завершается на ack и рвёт подписку (P1).
+	stmt.AsyncGeneratorMethodGeneric("streamWebSocket", "T, TAck = void", params, tsg.NewStatement().ID("AsyncGenerator").Generic("T", "TAck"), func(mg *tsg.Group) {
 		addStreamAbortGuard(mg)
 		mg.Add(tsg.NewStatement().Const("socket").Op("=").Await(tsg.NewStatement().This().Dot("openWebSocket").Call(
 			tsg.NewStatement().ID("streamPath"), tsg.NewStatement().ID("query"), tsg.NewStatement().ID("signal"),
@@ -92,6 +102,8 @@ func renderStreamHelperWebSocket() (stmt *tsg.Statement) {
 		mg.Add(tsg.NewStatement().Const("maxBufferedMessages").Op("=").Lit(32).Semicolon())
 		mg.Add(tsg.NewStatement().Const("messages").Colon().ID("unknown").Index(nil).Op("=").Index(nil).Semicolon())
 		mg.Add(tsg.NewStatement().Var("done").Op("=").Lit(false).Semicolon())
+		mg.Add(tsg.NewStatement().Var("acked").Op("=").Lit(false).Semicolon())
+		mg.Add(tsg.NewStatement().Var("ackResult").Colon().Add(tsg.TypeFromString("TAck | undefined")).Op("=").ID(typeUndefined).Semicolon())
 		mg.Add(tsg.NewStatement().Var("closed").Op("=").Lit(false).Semicolon())
 		mg.Add(tsg.NewStatement().Var("overflowed").Op("=").Lit(false).Semicolon())
 		mg.Add(tsg.NewStatement().Var("wake").Colon().Add(tsg.TypeFromString("(() => void) | undefined")).Semicolon())
@@ -119,9 +131,18 @@ func renderStreamHelperWebSocket() (stmt *tsg.Statement) {
 					ig.Add(tsg.NewStatement().ID("wake").OptionalChain("").Call().Semicolon())
 					ig.Add(tsg.NewStatement().Return())
 				})
-				bg.Add(tsg.NewStatement().ID("messages").Dot("push").Call(
-					tsg.NewStatement().ID("JSON").Dot("parse").Call(tsg.NewStatement().ID("String").Call(tsg.NewStatement().ID("event").Dot("data"))),
-				).Semicolon())
+				// Битый JSON не должен кидать необработанное исключение (W-6):
+				// закрываем сокет и сигнализируем ошибку через closed.
+				bg.Add(tsg.NewStatement().TryCatch(func(tg *tsg.Group) {
+					tg.Add(tsg.NewStatement().ID("messages").Dot("push").Call(
+						tsg.NewStatement().ID("JSON").Dot("parse").Call(tsg.NewStatement().ID("String").Call(tsg.NewStatement().ID("event").Dot("data"))),
+					).Semicolon())
+				}, func(cg *tsg.Group) {
+					cg.Add(tsg.NewStatement().ID("closed").Op("=").Lit(true).Semicolon())
+					cg.Add(tsg.NewStatement().ID("socket").Dot("close").Call().Semicolon())
+					cg.Add(tsg.NewStatement().ID("wake").OptionalChain("").Call().Semicolon())
+					cg.Add(tsg.NewStatement().Return())
+				}, "_error"))
 				bg.Add(tsg.NewStatement().ID("wake").OptionalChain("").Call().Semicolon())
 			}),
 		).Semicolon())
@@ -150,7 +171,7 @@ func renderStreamHelperWebSocket() (stmt *tsg.Statement) {
 					ig.Add(tsg.NewStatement().Continue())
 				})
 				wg.Add(tsg.NewStatement().ForOf("message", "messages.splice(0)", func(fg *tsg.Group) {
-					fg.Add(tsg.NewStatement().Const("rpc").Op("=").ID("message").Op("as").Add(tsg.TypeFromString("{ id?: string; method?: string; params?: { id?: string; item?: T }; error?: { code: number; message: string } }")).Semicolon())
+					fg.Add(tsg.NewStatement().Const("rpc").Op("=").ID("message").Op("as").Add(tsg.TypeFromString("{ id?: string; method?: string; params?: { id?: string; item?: T }; result?: unknown; error?: { code: number; message: string } }")).Semicolon())
 					fg.If(tsg.NewStatement().ID("rpc").Dot("method").Op("===").Lit("$/stream").Op("&&").ID("rpc").Dot("params").OptionalChain("id").Op("===").ID("id"), func(ig *tsg.Group) {
 						ig.Add(tsg.NewStatement().Yield(tsg.NewStatement().ID("rpc").Dot("params").Dot("item").Op("as").ID("T")))
 						ig.Add(tsg.NewStatement().Continue())
@@ -158,6 +179,11 @@ func renderStreamHelperWebSocket() (stmt *tsg.Statement) {
 					fg.If(tsg.NewStatement().ID("rpc").Dot("id").Op("===").ID("id"), func(ig *tsg.Group) {
 						ig.If(tsg.NewStatement().ID("rpc").Dot(typeError), func(eg *tsg.Group) {
 							eg.Throw(tsg.NewStatement().This().Dot("baseClient").Dot("decodeRPCError").Call(tsg.NewStatement().ID("rpc").Dot(typeError)))
+						})
+						ig.If(tsg.NewStatement().ID("expectsAck").Op("&&").Bang().ID("acked"), func(ak *tsg.Group) {
+							ak.Add(tsg.NewStatement().ID("ackResult").Op("=").ID("rpc").Dot("result").Op("as").ID("TAck").Semicolon())
+							ak.Add(tsg.NewStatement().ID("acked").Op("=").Lit(true).Semicolon())
+							ak.Add(tsg.NewStatement().Continue())
 						})
 						ig.Add(tsg.NewStatement().ID("done").Op("=").Lit(true).Semicolon())
 					})
@@ -167,6 +193,7 @@ func renderStreamHelperWebSocket() (stmt *tsg.Statement) {
 			fg.Add(tsg.NewStatement().ID("signal").OptionalChain("removeEventListener").Call(tsg.NewStatement().Lit("abort"), tsg.NewStatement().ID("onAbort")).Semicolon())
 			fg.Add(tsg.NewStatement().ID("socket").Dot("close").Call().Semicolon())
 		}))
+		mg.Add(tsg.NewStatement().Return(tsg.NewStatement().ID("ackResult").Op("as").ID("TAck")))
 	})
 	return stmt
 }
@@ -191,8 +218,12 @@ func renderStreamHelperWebSocketResult() (stmt *tsg.Statement) {
 		executor.Op("=>")
 		executor.Block(func(bg *tsg.Group) {
 			bg.Add(tsg.NewStatement().Var("settled").Op("=").Lit(false).Semicolon())
-			bg.Add(tsg.NewStatement().Var("onAbort").Colon().Add(tsg.TypeFromString("(() => void) | undefined")).Semicolon())
-			bg.Add(tsg.NewStatement().Var("failClosed").Colon().Add(tsg.TypeFromString("(() => void) | undefined")).Semicolon())
+			bg.Add(tsg.NewStatement().Var("onAbort").Colon().Add(tsg.TypeFromString("() => void")).Op("=").ArrowFunc().Block(func(ab *tsg.Group) {
+				ab.Add(tsg.NewStatement().Return())
+			}).Semicolon())
+			bg.Add(tsg.NewStatement().Var("failClosed").Colon().Add(tsg.TypeFromString("() => void")).Op("=").ArrowFunc().Block(func(fb *tsg.Group) {
+				fb.Add(tsg.NewStatement().Return())
+			}).Semicolon())
 			bg.Add(tsg.NewStatement().Const("settle").Op("=").Params(func(pg *tsg.Group) {
 				pg.Add(tsg.NewStatement().ID("action").Add(tsg.TypeFromString(": () => void")))
 			}).Op("=>").Block(func(sg *tsg.Group) {
@@ -228,8 +259,16 @@ func renderStreamHelperWebSocketResult() (stmt *tsg.Statement) {
 			bg.Add(tsg.NewStatement().ID("socket").Dot("addEventListener").Call(
 				tsg.NewStatement().Lit("message"),
 				tsg.NewStatement().Params(func(pg *tsg.Group) { pg.Add(tsg.NewStatement().ID("event")) }).Op("=>").Block(func(mg2 *tsg.Group) {
-					mg2.Add(tsg.NewStatement().Const("rpc").Op("=").ID("JSON").Dot("parse").Call(tsg.NewStatement().ID("String").Call(tsg.NewStatement().ID("event").Dot("data"))).Op("as").Add(tsg.TypeFromString("{ id?: string; result?: TResult; error?: { code: number; message: string } }")).Semicolon())
-					mg2.If(tsg.NewStatement().ID("rpc").Dot("id").Op("!==").ID("id"), func(ig *tsg.Group) { ig.Return() })
+					// Битый JSON не должен кидать необработанное исключение (W-6).
+					mg2.Add(tsg.NewStatement().Var("rpc").Op(":").Add(tsg.TypeFromString("{ id?: string; result?: TResult; error?: { code: number; message: string } } | null")).Op("=").ID("null").Semicolon())
+					mg2.TryCatch(func(tg *tsg.Group) {
+						tg.Add(tsg.NewStatement().ID("rpc").Op("=").ID("JSON").Dot("parse").Call(tsg.NewStatement().ID("String").Call(tsg.NewStatement().ID("event").Dot("data"))).Op("as").Add(tsg.TypeFromString("{ id?: string; result?: TResult; error?: { code: number; message: string } }")).Semicolon())
+					}, func(cg *tsg.Group) {
+						cg.Add(tsg.NewStatement().ID("socket").Dot("close").Call().Semicolon())
+						cg.Add(tsg.NewStatement().ID("failClosed").Call().Semicolon())
+						cg.Add(tsg.NewStatement().Return())
+					}, "_error")
+					mg2.If(tsg.NewStatement().Op("!").ID("rpc").Op("||").ID("rpc").Dot("id").Op("!==").ID("id"), func(ig *tsg.Group) { ig.Return() })
 					mg2.Add(tsg.NewStatement().ID("settle").Call(tsg.NewStatement().ArrowFunc().Block(func(sg *tsg.Group) {
 						sg.Add(tsg.NewStatement().ID("socket").Dot("close").Call().Semicolon())
 						sg.If(tsg.NewStatement().ID("rpc").Dot(typeError), func(ig *tsg.Group) {
@@ -261,7 +300,10 @@ func renderStreamHelperSSE() (stmt *tsg.Statement) {
 	})
 	stmt = tsg.NewStatement()
 	stmt.Private()
-	stmt.AsyncGeneratorMethodGeneric("streamSSE", "T", params, tsg.NewStatement().ID("AsyncGenerator").Generic("T"), func(mg *tsg.Group) {
+	// Первый result-фрейм — ack (результат подписки до начала потока),
+	// финальный result-фрейм (EmptyResult) игнорируется; значение ack
+	// возвращается генератором при завершении чтения (P2).
+	stmt.AsyncGeneratorMethodGeneric("streamSSE", "T, TAck = void", params, tsg.NewStatement().ID("AsyncGenerator").Generic("T", "TAck"), func(mg *tsg.Group) {
 		fetchOpts := tsg.NewStatement().ObjectLiteral(func(og *tsg.Group) {
 			og.Add(tsg.NewStatement().ID("method").Colon().Lit("POST"))
 			og.Add(tsg.NewStatement().ID("headers").Colon().ObjectLiteral(func(hg *tsg.Group) {
@@ -290,10 +332,14 @@ func renderStreamHelperSSE() (stmt *tsg.Statement) {
 		mg.Add(tsg.NewStatement().Const("reader").Op("=").ID("response").Dot("body").Dot("getReader").Call().Semicolon())
 		mg.Add(tsg.NewStatement().Const("decoder").Op("=").New("TextDecoder").Call().Semicolon())
 		mg.Add(tsg.NewStatement().Var("buffer").Op("=").Lit("").Semicolon())
+		mg.Add(tsg.NewStatement().Var("acked").Op("=").Lit(false).Semicolon())
+		mg.Add(tsg.NewStatement().Var("ackResult").Colon().Add(tsg.TypeFromString("TAck | undefined")).Op("=").ID(typeUndefined).Semicolon())
 		mg.Add(tsg.NewStatement().TryFinally(func(tg *tsg.Group) {
 			tg.While(tsg.NewStatement().Lit(true), func(wg *tsg.Group) {
 				wg.Add(tsg.NewStatement().Const("next").Op("=").Await(tsg.NewStatement().ID("reader").Dot("read").Call()).Semicolon())
-				wg.If(tsg.NewStatement().ID("next").Dot("done"), func(ig *tsg.Group) { ig.Return() })
+				wg.If(tsg.NewStatement().ID("next").Dot("done"), func(ig *tsg.Group) {
+					ig.Return(tsg.NewStatement().ID("ackResult").Op("as").ID("TAck"))
+				})
 				wg.Add(tsg.NewStatement().ID("buffer").Op("+=").ID("decoder").Dot("decode").Call(
 					tsg.NewStatement().ID("next").Dot("value"),
 					tsg.NewStatement().ObjectLiteral(func(og *tsg.Group) { og.Add(tsg.NewStatement().ID("stream").Colon().Lit(true)) }),
@@ -310,12 +356,17 @@ func renderStreamHelperSSE() (stmt *tsg.Statement) {
 					})
 					fg.Add(tsg.NewStatement().Const("rpc").Op("=").ID("JSON").Dot("parse").Call(
 						tsg.NewStatement().ID("line").Dot("slice").Call(tsg.NewStatement().Lit(5)).Dot("trim").Call(),
-					).Op("as").Add(tsg.TypeFromString("{ method?: string; params?: { item?: T }; error?: { code: number; message: string } }")).Semicolon())
+					).Op("as").Add(tsg.TypeFromString("{ method?: string; params?: { item?: T }; result?: unknown; error?: { code: number; message: string } }")).Semicolon())
 					fg.If(tsg.NewStatement().ID("rpc").Dot(typeError), func(ig *tsg.Group) {
 						ig.Throw(tsg.NewStatement().This().Dot("baseClient").Dot("decodeRPCError").Call(tsg.NewStatement().ID("rpc").Dot(typeError)))
 					})
 					fg.If(tsg.NewStatement().ID("rpc").Dot("method").Op("===").Lit("$/stream"), func(ig *tsg.Group) {
 						ig.Add(tsg.NewStatement().Yield(tsg.NewStatement().ID("rpc").Dot("params").OptionalChain("item").Op("as").ID("T")))
+						ig.Add(tsg.NewStatement().Continue())
+					})
+					fg.If(tsg.NewStatement().Bang().ID("acked").Op("&&").ID("rpc").Dot("result").Op("!==").ID(typeUndefined), func(ig *tsg.Group) {
+						ig.Add(tsg.NewStatement().ID("ackResult").Op("=").ID("rpc").Dot("result").Op("as").ID("TAck").Semicolon())
+						ig.Add(tsg.NewStatement().ID("acked").Op("=").Lit(true).Semicolon())
 					})
 				}))
 			})
@@ -328,7 +379,7 @@ func renderStreamHelperSSE() (stmt *tsg.Statement) {
 	return stmt
 }
 
-func streamHelperCommonParams(inputOptional bool) (params *tsg.Statement) {
+func streamHelperCommonParams(inputOptional bool, extra ...*tsg.Statement) (params *tsg.Statement) {
 
 	params = tsg.NewStatement()
 	params.Params(func(pg *tsg.Group) {
@@ -344,6 +395,9 @@ func streamHelperCommonParams(inputOptional bool) (params *tsg.Statement) {
 		pg.Add(tsg.NewStatement().ID("query").Optional().Add(tsg.TypeFromString(": Record<string, string>")))
 		pg.Add(tsg.NewStatement().ID("signal").Optional().Add(tsg.TypeFromString(": AbortSignal")))
 		pg.Add(tsg.NewStatement().ID("onReady").Optional().Add(tsg.TypeFromString(": () => void")))
+		for _, item := range extra {
+			pg.Add(item)
+		}
 	})
 	return params
 }

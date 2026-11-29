@@ -37,7 +37,6 @@ func (r *Renderer) renderSkills() (err error) {
 		return err
 	}
 	source := newSrcFile(r.pkgName)
-	source.Comment("buildSkillCatalog собирает статические Agent Skills (io.modelcontextprotocol/skills).")
 	source.Func().Id("buildSkillCatalog").Params().Params(Id("catalog").Op("*").Id("SkillCatalog"), Id("err").Error()).BlockFunc(func(group *Group) {
 		group.Id("catalog").Op("=").Id("NewSkillCatalog").Call()
 		for _, bundle := range bundles {

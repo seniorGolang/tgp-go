@@ -1,8 +1,7 @@
 {{.DoNotEditComment}}
-// This file contains autonomous types from internal/model package.
+
 package astg
 
-// Project содержит всю собранную информацию о проекте.
 type Project struct {
 	Version      string `json:"version"`
 	ModulePath   string `json:"modulePath"`
@@ -20,11 +19,10 @@ type Project struct {
 
 	ExcludeDirs []string `json:"excludeDirs,omitempty"`
 
-	ProjectID string `json:"projectId,omitempty"` // Base58 UUIDv5 идентификатор проекта
-	Marker    string `json:"marker,omitempty"`    // SHA256 маркер состояния проекта
+	ProjectID string `json:"projectId,omitempty"` 
+	Marker    string `json:"marker,omitempty"`    
 }
 
-// GitInfo содержит информацию о Git репозитории.
 type GitInfo struct {
 	Commit    string `json:"commit"`
 	Branch    string `json:"branch"`

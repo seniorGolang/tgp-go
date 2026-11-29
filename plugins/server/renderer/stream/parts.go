@@ -22,15 +22,11 @@ type partReader struct {
 	index int
 }
 
-// Parts is an ordered multipart session over a single reader.
-// Readers must be consumed in name order; Close drains the active part.
 type Parts struct {
 	gate    *gate
 	readers []*partReader
 }
 
-// NewParts returns an ordered multipart session.
-// Parts must be read in the order of names; out-of-order Read returns an error.
 func NewParts(reader *multipart.Reader, names []string, contentTypes []string) (parts *Parts) {
 
 	shared := &gate{reader: reader, names: names, types: contentTypes}
@@ -41,13 +37,11 @@ func NewParts(reader *multipart.Reader, names []string, contentTypes []string) (
 	return parts
 }
 
-// Reader returns the io.Reader for the part at index.
 func (p *Parts) Reader(index int) (r io.Reader) {
 
 	return p.readers[index]
 }
 
-// Close drains and closes the currently open part, if any. Safe to call multiple times.
 func (p *Parts) Close() (err error) {
 
 	if p == nil {

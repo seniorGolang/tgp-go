@@ -35,6 +35,7 @@ func (r *contractRenderer) httpServeMultipartRequest(method *model.Method) (c Co
 	st.Line().Id("mr").Op(":=").Qual(PackageMimeMultipart, "NewReader").Call(Id("bodyStream"), Id("boundary"))
 
 	if len(streamArgs) == 1 {
+		partName := r.streamPartName(method, streamArgs[0])
 		st.Line().Id("request").Dot(r.requestStructFieldName(method, streamArgs[0])).Op("=").Qual(PackageBytes, "NewReader").Call(Nil())
 		st.Line().Var().Id("found").Bool()
 		st.Line().Var().Id("p").Op("*").Qual(PackageMimeMultipart, "Part")
@@ -45,13 +46,12 @@ func (r *contractRenderer) httpServeMultipartRequest(method *model.Method) (c Co
 				Id(VarNameFtx).Dot("Status").Call(Qual(PackageFiber, "StatusBadRequest")),
 				Return().Id("sendResponse").Call(Id(VarNameFtx), Id("errBadRequestData").Call(Lit("multipart read error"))),
 			)
-			fg.Id("partName").Op(":=").Id("p").Dot("FormName").Call()
+			fg.Id("partHeaderName").Op(":=").Id("p").Dot("FormName").Call()
 			fg.Id("partContentType").Op(":=").Id("p").Dot("Header").Dot("Get").Call(Lit("Content-Type"))
 			arg := streamArgs[0]
-			partName := r.streamPartName(method, arg)
 			expectedContent := r.streamPartContent(method, arg)
 			fieldName := r.requestStructFieldName(method, arg)
-			fg.Switch(Id("partName")).Block(
+			fg.Switch(Id("partHeaderName")).Block(
 				Case(Lit(partName)).BlockFunc(func(cg *Group) {
 					if expectedContent != "" {
 						cg.If(Id("partContentType").Op("!=").Lit(expectedContent)).Block(
@@ -68,6 +68,10 @@ func (r *contractRenderer) httpServeMultipartRequest(method *model.Method) (c Co
 			)
 			fg.If(Id("found")).Block(Break())
 		})
+		st.Line().If(Op("!").Id("found")).Block(
+			Id(VarNameFtx).Dot("Status").Call(Qual(PackageFiber, "StatusBadRequest")),
+			Return().Id("sendResponse").Call(Id(VarNameFtx), Id("errBadRequestData").Call(Lit("part ").Op("+").Lit(partName).Op("+").Lit(": not found"))),
+		)
 		st.Line().If(Id("found")).Block(
 			Defer().Func().Params().Block(
 				Id("_").Op("=").Id("p").Dot("Close").Call(),

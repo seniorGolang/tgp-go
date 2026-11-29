@@ -17,6 +17,7 @@ func (r *contractRenderer) RenderMetrics() (err error) {
 
 	srcFile := NewSrcFile(filepath.Base(r.outDir))
 	srcFile.ImportName("context", "context")
+	srcFile.ImportName(PackageErrors, "errors")
 	srcFile.ImportName(PackageStrconv, "strconv")
 	srcFile.ImportName(PackageTime, "time")
 	srcFile.ImportName(r.contract.PkgPath, filepath.Base(r.contract.PkgPath))
@@ -71,13 +72,9 @@ func (r *contractRenderer) metricsMiddleware() (c Code) {
 func (r *contractRenderer) metricFuncBody(method *model.Method) func(bg *Group) {
 	return func(bg *Group) {
 
-		errCodeAssignment := Id("errCode").Op("=")
-
-		if r.methodIsHTTP(method) {
-			errCodeAssignment.Qual(PackageFiber, "StatusInternalServerError")
-		} else {
-			errCodeAssignment.Id("internalError")
-		}
+		// Единый fallback err_code для всех транспортов: ошибки без Code()
+		// метятся каноническим -32603, без расхождения между контрактами.
+		errCodeAssignment := Id("errCode").Op("=").Id("metricErrCodeInternal")
 
 		bg.Line().Defer().Func().Params(Id("_begin_").Qual(PackageTime, "Time")).Block(
 			// Проверка на nil для метрик
@@ -91,8 +88,8 @@ func (r *contractRenderer) metricFuncBody(method *model.Method) func(bg *Group) 
 			If(Err().Op("!=").Nil()).Block(
 				Id("success").Op("=").False(),
 				errCodeAssignment,
-				List(Id("ec"), Id("ok")).Op(":=").Err().Assert(Id("withErrorCode")),
-				If(Id("ok")).Block(
+				Var().Id("ec").Id("withErrorCode"),
+				If(Qual(PackageErrors, "As").Call(Err(), Op("&").Id("ec"))).Block(
 					Id("errCode").Op("=").Id("ec").Dot("Code").Call(),
 				),
 			),

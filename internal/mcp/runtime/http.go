@@ -11,7 +11,8 @@ import (
 	"time"
 )
 
-// Handler возвращает http.Handler Streamable HTTP MCP endpoint.
+const maxHTTPBody = 1 << 20
+
 func (s *Engine) Handler() (handler http.Handler) {
 
 	mux := http.NewServeMux()
@@ -49,6 +50,11 @@ func (s *Engine) serveHTTP(writer http.ResponseWriter, request *http.Request) {
 		writeHTTPError(writer, http.StatusBadRequest, NewErrorMessage(nil, ErrorInvalidRequest, "Accept must include application/json and text/event-stream", nil))
 		return
 	}
+	if !strings.Contains(strings.ToLower(request.Header.Get("Content-Type")), "application/json") {
+		writeHTTPError(writer, http.StatusUnsupportedMediaType, NewErrorMessage(nil, ErrorInvalidRequest, "Content-Type must be application/json", nil))
+		return
+	}
+	subject := ""
 	if s.Authorize != nil {
 		token := bearerToken(request.Header.Get("Authorization"))
 		if token == "" {
@@ -61,10 +67,16 @@ func (s *Engine) serveHTTP(writer http.ResponseWriter, request *http.Request) {
 			writeHTTPError(writer, http.StatusUnauthorized, NewErrorMessage(nil, ErrorInvalidRequest, authErr.Error(), nil))
 			return
 		}
+		subject = subjectHash(token)
 	}
-	body, err := io.ReadAll(io.LimitReader(request.Body, 1<<20))
+	body, err := io.ReadAll(io.LimitReader(request.Body, maxHTTPBody+1))
 	if err != nil {
 		writeHTTPError(writer, http.StatusBadRequest, NewErrorMessage(nil, ErrorInvalidRequest, "failed to read body", nil))
+		return
+	}
+	if len(body) > maxHTTPBody {
+
+		writeHTTPError(writer, http.StatusRequestEntityTooLarge, NewErrorMessage(nil, ErrorInvalidRequest, "request body exceeds 1 MiB", nil))
 		return
 	}
 	msg, err := DecodeMessage(body)
@@ -72,18 +84,24 @@ func (s *Engine) serveHTTP(writer http.ResponseWriter, request *http.Request) {
 		writeHTTPError(writer, http.StatusBadRequest, NewErrorMessage(nil, ErrorInvalidRequest, err.Error(), nil))
 		return
 	}
+	sessionID := request.Header.Get(HeaderSessionID)
+	if sessionID != "" && !s.sessionAlive(sessionID, subject) {
+		writeHTTPError(writer, http.StatusNotFound, NewErrorMessage(msg.ID, ErrorInvalidRequest, "session not found: initialize again", nil))
+		return
+	}
 	if msg.IsNotification() && msg.Method != "" {
-		_ = s.Handle(request.Context(), msg, discardEmitter{}) // 202 без тела; семантика нотификаций — в Handle
+
+		notificationCtx := request.Context()
+		if sessionID != "" {
+			notificationCtx = WithConnScope(notificationCtx, sessionID)
+		}
+		_ = s.Handle(notificationCtx, msg, discardEmitter{})
 		writer.WriteHeader(http.StatusAccepted)
 		return
 	}
 	meta, metaErr := ParseRequestMeta(msg.Params)
 	if metaErr != nil {
 		writeHTTPError(writer, http.StatusBadRequest, NewErrorMessage(msg.ID, ErrorInvalidParams, metaErr.Error(), nil))
-		return
-	}
-	if sessionID := request.Header.Get(HeaderSessionID); sessionID != "" && !s.sessionAlive(sessionID) {
-		writeHTTPError(writer, http.StatusNotFound, NewErrorMessage(msg.ID, ErrorInvalidRequest, "session not found: initialize again", nil))
 		return
 	}
 	paramHeaders := map[string]string{}
@@ -115,9 +133,13 @@ func (s *Engine) serveHTTP(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	if msg.Method == "initialize" {
-		if sessionID := s.startSession(); sessionID != "" {
-			writer.Header().Set(HeaderSessionID, sessionID)
+		if newSessionID := s.startSession(subject); newSessionID != "" {
+			writer.Header().Set(HeaderSessionID, newSessionID)
 		}
+	}
+	requestCtx := request.Context()
+	if sessionID != "" {
+		requestCtx = WithConnScope(requestCtx, sessionID)
 	}
 	useSSE := msg.Method == "subscriptions/listen" || PreferSSE(request.Header.Get("Accept"))
 	var emitter Emitter
@@ -131,7 +153,7 @@ func (s *Engine) serveHTTP(writer http.ResponseWriter, request *http.Request) {
 	} else {
 		emitter = NewJSONEmitter(writer)
 	}
-	ctx := request.Context()
+	ctx := requestCtx
 	if err = s.Handle(ctx, msg, emitter); err != nil {
 		if protocol, ok := AsProtocolError(err); ok {
 			if !useSSE {
@@ -149,9 +171,6 @@ func (s *Engine) serveHTTP(writer http.ResponseWriter, request *http.Request) {
 	}
 }
 
-// serveStream открывает поток событий сессии (план Н7.6): клиент слушает
-// server-initiated сообщения; поток живёт с пульсом до разрыва соединения
-// или закрытия сессии DELETE-запросом.
 func (s *Engine) serveStream(writer http.ResponseWriter, request *http.Request) {
 
 	if err := s.ValidateOrigin(request.Header.Get("Origin")); err != nil {
@@ -162,6 +181,7 @@ func (s *Engine) serveStream(writer http.ResponseWriter, request *http.Request) 
 		writeHTTPError(writer, http.StatusBadRequest, NewErrorMessage(nil, ErrorInvalidRequest, "Accept must include text/event-stream", nil))
 		return
 	}
+	subject := ""
 	if s.Authorize != nil {
 		token := bearerToken(request.Header.Get("Authorization"))
 		if token == "" {
@@ -174,25 +194,39 @@ func (s *Engine) serveStream(writer http.ResponseWriter, request *http.Request) 
 			writeHTTPError(writer, http.StatusUnauthorized, NewErrorMessage(nil, ErrorInvalidRequest, authErr.Error(), nil))
 			return
 		}
+		subject = subjectHash(token)
 	}
 	sessionID := request.Header.Get(HeaderSessionID)
-	if sessionID != "" && !s.sessionAlive(sessionID) {
+	if sessionID == "" {
+
+		writeHTTPError(writer, http.StatusBadRequest, NewErrorMessage(nil, ErrorInvalidRequest, "missing Mcp-Session-Id", nil))
+		return
+	}
+	if !s.sessionAlive(sessionID, subject) {
 		writeHTTPError(writer, http.StatusNotFound, NewErrorMessage(nil, ErrorInvalidRequest, "session not found: initialize again", nil))
 		return
 	}
-	var sse *SSEEmitter
-	var err error
-	if sse, err = NewSSEEmitter(writer); err != nil {
-		writeHTTPError(writer, http.StatusInternalServerError, NewErrorMessage(nil, ErrorInternal, err.Error(), nil))
+	if !s.acquireActiveStream() {
+		writeHTTPError(writer, http.StatusServiceUnavailable, NewErrorMessage(nil, ErrorInvalidRequest, "too many active streams", nil))
 		return
 	}
-	ctx := request.Context()
-	if sessionID != "" {
-		var cancel context.CancelFunc
-		if ctx, cancel = context.WithCancel(ctx); cancel != nil {
-			defer cancel()
-			s.attachStream(sessionID, cancel)
-		}
+	defer s.releaseActiveStream()
+	ctx := WithConnScope(request.Context(), sessionID)
+	var cancel context.CancelFunc
+	ctx, cancel = context.WithCancel(ctx)
+	defer cancel()
+
+	if alive, busy := s.attachIfAlive(sessionID, subject, cancel); !alive {
+		writeHTTPError(writer, http.StatusNotFound, NewErrorMessage(nil, ErrorInvalidRequest, "session not found: initialize again", nil))
+		return
+	} else if busy {
+		writeHTTPError(writer, http.StatusConflict, NewErrorMessage(nil, ErrorInvalidRequest, "another event stream is active for this session", nil))
+		return
+	}
+	sse, sseErr := NewSSEEmitter(writer)
+	if sseErr != nil {
+		writeHTTPError(writer, http.StatusInternalServerError, NewErrorMessage(nil, ErrorInternal, sseErr.Error(), nil))
+		return
 	}
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
@@ -210,24 +244,58 @@ func (s *Engine) serveStream(writer http.ResponseWriter, request *http.Request) 
 	}
 }
 
-// serveDelete закрывает сессию стандартной рамки: поток событий завершён,
-// идентификатор снят (план Н7.6).
 func (s *Engine) serveDelete(writer http.ResponseWriter, request *http.Request) {
 
 	if err := s.ValidateOrigin(request.Header.Get("Origin")); err != nil {
 		writeHTTPError(writer, http.StatusForbidden, NewErrorMessage(nil, ErrorInvalidRequest, "forbidden origin", nil))
 		return
 	}
+
+	subject := ""
+	if s.Authorize != nil {
+		token := bearerToken(request.Header.Get("Authorization"))
+		if token == "" {
+			writer.Header().Set("WWW-Authenticate", s.wwwAuthenticate())
+			writeHTTPError(writer, http.StatusUnauthorized, NewErrorMessage(nil, ErrorInvalidRequest, "authorization required", nil))
+			return
+		}
+		if authErr := s.Authorize(token); authErr != nil {
+			writer.Header().Set("WWW-Authenticate", s.wwwAuthenticate())
+			writeHTTPError(writer, http.StatusUnauthorized, NewErrorMessage(nil, ErrorInvalidRequest, authErr.Error(), nil))
+			return
+		}
+		subject = subjectHash(token)
+	}
 	sessionID := request.Header.Get(HeaderSessionID)
 	if sessionID == "" {
 		writeHTTPError(writer, http.StatusBadRequest, NewErrorMessage(nil, ErrorInvalidRequest, "missing Mcp-Session-Id", nil))
 		return
 	}
-	if !s.closeSession(sessionID) {
+	if !s.closeSession(sessionID, subject) {
 		writeHTTPError(writer, http.StatusNotFound, NewErrorMessage(nil, ErrorInvalidRequest, "session not found", nil))
 		return
 	}
 	writer.WriteHeader(http.StatusOK)
+}
+
+func (s *Engine) acquireActiveStream() (ok bool) {
+
+	s.streamMu.Lock()
+	defer s.streamMu.Unlock()
+	if s.activeStreams >= s.maxActiveStreams() {
+		return false
+	}
+	s.activeStreams++
+	return true
+}
+
+func (s *Engine) releaseActiveStream() {
+
+	s.streamMu.Lock()
+	defer s.streamMu.Unlock()
+	if s.activeStreams > 0 {
+		s.activeStreams--
+	}
 }
 
 func httpStatusForCode(code int) (status int) {
@@ -254,7 +322,6 @@ func writeHTTPError(writer http.ResponseWriter, status int, msg Message) {
 	_, _ = writer.Write(data)
 }
 
-// AcceptOK проверяет Accept header содержит json и event-stream.
 func AcceptOK(accept string) (ok bool) {
 
 	hasJSON := containsToken(accept, "application/json") || strings.Contains(accept, "*/*")

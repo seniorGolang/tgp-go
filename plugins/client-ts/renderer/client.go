@@ -64,7 +64,6 @@ func (r *ClientRenderer) RenderClient() (err error) {
 func (r *ClientRenderer) renderBaseClientClass() *tsg.Statement {
 
 	stmt := tsg.NewStatement()
-	stmt.Comment("Base client for all services")
 	stmt.Export().Class("Client", func(grp *tsg.Group) {
 		// Приватные поля
 		if r.HasJSONRPC() {
@@ -186,9 +185,6 @@ func (r *ClientRenderer) renderBaseClientClass() *tsg.Statement {
 func (r *ClientRenderer) renderNewClientFunction() *tsg.Statement {
 
 	stmt := tsg.NewStatement()
-	stmt.Comment("Creates a new base client")
-	stmt.Comment("@param endpoint - Server endpoint URL")
-	stmt.Comment("@param opts - Optional client configuration")
 	stmt.Export().Func("newClient")
 	stmt.Params(func(pg *tsg.Group) {
 		pg.Add(tsg.NewStatement().ID("endpoint").Colon().ID(typeString))
@@ -248,7 +244,6 @@ func (r *ClientRenderer) renderContractClientMethod(contract *model.Contract) *t
 func (r *ClientRenderer) renderBatchMethod() *tsg.Statement {
 
 	stmt := tsg.NewStatement()
-	stmt.Comment("Executes a batch of JSON-RPC requests")
 	methodParams := tsg.NewStatement()
 	methodParams.Params(func(pg *tsg.Group) {
 		// Параметр: requests: BatchRequest[]
@@ -346,7 +341,6 @@ func (r *ClientRenderer) renderBatchMethod() *tsg.Statement {
 func (r *ClientRenderer) renderResolveURLMethod() *tsg.Statement {
 
 	stmt := tsg.NewStatement()
-	stmt.Comment("Resolves a declared route against the endpoint path with overlapping segment collapse")
 	stmt.ID("resolveURL")
 	stmt.Params(func(pg *tsg.Group) {
 		pg.Add(tsg.NewStatement().ID("path").Colon().ID(typeString))
@@ -470,7 +464,6 @@ func (r *ClientRenderer) renderEndpointPathSegmentsEqualMethod() *tsg.Statement 
 func (r *ClientRenderer) renderDecodeRPCErrorMethod() *tsg.Statement {
 
 	stmt := tsg.NewStatement()
-	stmt.Comment("Decodes JSON-RPC error object from response")
 	stmt.ID("decodeRPCError")
 	stmt.Params(func(pg *tsg.Group) {
 		pg.Add(tsg.NewStatement().ID("errData").Colon().ID("unknown"))
@@ -485,7 +478,6 @@ func (r *ClientRenderer) renderDecodeRPCErrorMethod() *tsg.Statement {
 func (r *ClientRenderer) renderDecodeHTTPErrorMethod() *tsg.Statement {
 
 	stmt := tsg.NewStatement()
-	stmt.Comment("Decodes REST HTTP error response body")
 	stmt.ID("decodeHTTPError")
 	stmt.Params(func(pg *tsg.Group) {
 		pg.Add(tsg.NewStatement().ID("statusCode").Colon().ID(typeNumber))

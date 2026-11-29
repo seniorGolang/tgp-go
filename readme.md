@@ -144,7 +144,7 @@ Scaffold Go-модуля с контрактами (JSON-RPC и/или REST) и 
 
 | Задача | Куда смотреть |
 | ------ | ------------- |
-| Написать/править контракты `@tg` | `tg plugin doc astg` (+ skill `tgp-contracts`) |
+| Написать/править контракты `@tg` | `tg plugin doc astg` (+ skill `tgp`) |
 | Проверить resolved-модель | `tg astg json -o .tg/project.json` → `tg plugin doc astg-json` |
 | Сгенерировать Fiber-сервер | `tg plugin doc server` |
 | Go / TS клиент | `tg plugin doc client-go` / `client-ts` |

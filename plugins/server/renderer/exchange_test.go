@@ -336,7 +336,7 @@ func TestRenderREST_DownloadClosesWithBlankAssign(t *testing.T) {
 	if !strings.Contains(source, "if response.File != nil") {
 		t.Fatalf("ReadCloser close must be nil-safe:\n%s", source)
 	}
-	callIndex := strings.Index(source, "response, err = http.download")
+	callIndex := strings.Index(source, "err = http.svc.download(ctx)")
 	if callIndex < 0 {
 		t.Fatalf("service call assignment is missing:\n%s", source)
 	}

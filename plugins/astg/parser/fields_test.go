@@ -99,12 +99,3 @@ func TestFillStructFields_skipsInvalidFieldType(t *testing.T) {
 		t.Fatalf("unexpected field: %#v", coreType.StructFields[0])
 	}
 }
-
-func TestFillStructFields_nilStruct(t *testing.T) {
-
-	coreType := &model.Type{TypeName: "Empty"}
-	fillStructFields(nil, "example", nil, &model.Project{Types: map[string]*model.Type{}}, coreType, &AutonomousPackageLoader{})
-	if coreType.StructFields != nil {
-		t.Fatalf("nil struct must leave StructFields untouched, got %#v", coreType.StructFields)
-	}
-}

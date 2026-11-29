@@ -3,6 +3,7 @@
 package generator
 
 import (
+	"strings"
 	"testing"
 
 	"tgp/internal/model"
@@ -163,5 +164,113 @@ func TestEffectiveResponseSchema_enableInlineSinglePointerStruct(t *testing.T) {
 	}
 	if _, found := gen.schemas[cfgTypeName]; !found {
 		t.Fatalf("expected registered schema %q", cfgTypeName)
+	}
+}
+
+func TestGenerateSSEPath_PathItemParameters(t *testing.T) {
+
+	project := &model.Project{
+		Types: map[string]*model.Type{},
+		Contracts: []*model.Contract{
+			{
+				Name:    "LiveMapping",
+				PkgPath: "example/contracts",
+				Annotations: tags.DocTags{
+					model.TagServerSSE:  "",
+					model.TagHTTPPrefix: "api/v1",
+				},
+				Methods: []*model.Method{
+					{
+						Name: "Subscribe",
+						Args: []*model.Variable{
+							{Name: "ctx", TypeID: "context:Context"},
+							{Name: "room", TypeID: "string"},
+						},
+						Results: []*model.Variable{
+							{Name: "ticks", ChanOf: &model.TypeRef{TypeID: "string"}, ChanDirection: 2},
+							{Name: "err", TypeID: "error"},
+						},
+						Annotations: tags.DocTags{
+							model.TagStream:  model.StreamModeServer,
+							model.TagSSEPath: "/sse/live-mapping/:room/subscribe",
+						},
+					},
+				},
+			},
+		},
+	}
+	g := newGenerator(project)
+	paths := map[string]types.Path{}
+	g.generateSSEPath(paths, project.Contracts[0], project.Contracts[0].Methods[0], nil)
+
+	found := false
+	for openAPIPath, pathValue := range paths {
+		if !strings.Contains(openAPIPath, "{room}") {
+			continue
+		}
+		found = true
+		if len(pathValue.Parameters) != 1 {
+			t.Fatalf("expected path-item parameter for {room}, got %#v", pathValue.Parameters)
+		}
+		param := pathValue.Parameters[0]
+		if param.Name != "room" || param.In != "path" || !param.Required {
+			t.Fatalf("unexpected parameter: %#v", param)
+		}
+	}
+	if !found {
+		t.Fatalf("templated SSE path missing from %#v", paths)
+	}
+}
+
+func TestGenerateWebSocketPath_PathItemParametersFallback(t *testing.T) {
+
+	project := &model.Project{
+		Types: map[string]*model.Type{},
+		Contracts: []*model.Contract{
+			{
+				Name:    "LiveMapping",
+				PkgPath: "example/contracts",
+				Annotations: tags.DocTags{
+					model.TagServerWS:   "",
+					model.TagWSPath:     "/ws/live-mapping/:room",
+					model.TagHTTPPrefix: "api/v1",
+				},
+				Methods: []*model.Method{
+					{
+						Name: "Subscribe",
+						Args: []*model.Variable{
+							{Name: "ctx", TypeID: "context:Context"},
+							{Name: "symbol", TypeID: "string"},
+						},
+						Results: []*model.Variable{
+							{Name: "ticks", ChanOf: &model.TypeRef{TypeID: "string"}, ChanDirection: 2},
+							{Name: "err", TypeID: "error"},
+						},
+						Annotations: tags.DocTags{model.TagStream: model.StreamModeServer},
+					},
+				},
+			},
+		},
+	}
+	g := newGenerator(project)
+	paths := map[string]types.Path{}
+	g.generateWebSocketPath(paths, project.Contracts[0], project.Contracts[0].Methods[0], nil)
+
+	found := false
+	for openAPIPath, pathValue := range paths {
+		if !strings.Contains(openAPIPath, "{room}") {
+			continue
+		}
+		found = true
+		if len(pathValue.Parameters) != 1 {
+			t.Fatalf("expected fallback path-item parameter for {room}, got %#v", pathValue.Parameters)
+		}
+		param := pathValue.Parameters[0]
+		if param.Name != "room" || param.In != "path" || !param.Required || param.Schema.Type != "string" {
+			t.Fatalf("unexpected parameter: %#v", param)
+		}
+	}
+	if !found {
+		t.Fatalf("templated WS path missing from %#v", paths)
 	}
 }

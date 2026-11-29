@@ -8,9 +8,6 @@ import (
 	"maps"
 )
 
-// ParseRequestMeta извлекает _meta из params: стандартные клиенты работают
-// без _meta (план Н7.6) — пустая мета допустима; свои агенты продолжают
-// слать protocolVersion и capabilities.
 func ParseRequestMeta(params json.RawMessage) (meta RequestMeta, err error) {
 
 	if len(params) == 0 || string(params) == "null" {
@@ -61,7 +58,6 @@ func ParseRequestMeta(params json.RawMessage) (meta RequestMeta, err error) {
 	return meta, nil
 }
 
-// InjectParamsMeta добавляет/обновляет _meta в params object.
 func InjectParamsMeta(params json.RawMessage, meta map[string]any) (out json.RawMessage, err error) {
 
 	obj := map[string]any{}
@@ -79,7 +75,6 @@ func InjectParamsMeta(params json.RawMessage, meta map[string]any) (out json.Raw
 	return json.Marshal(obj)
 }
 
-// ServerInfoMeta строит _meta с serverInfo.
 func ServerInfoMeta(info Implementation) (meta map[string]any) {
 
 	return map[string]any{MetaServerInfo: info}

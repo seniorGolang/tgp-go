@@ -43,6 +43,23 @@ func ResourceMetadataURL(wwwAuthenticate string) (metadataURL string) {
 	return strings.TrimSpace(rest[:end])
 }
 
+func ValidateMetadataURL(metadataURL string, resource *url.URL) (ok bool) {
+
+	parsed, parseErr := url.Parse(metadataURL)
+	if parseErr != nil || parsed == nil || parsed.Host == "" {
+		return false
+	}
+	host := parsed.Hostname()
+	isLoopback := host == "localhost" || host == "127.0.0.1" || host == "::1"
+	if parsed.Scheme != "https" && !isLoopback {
+		return false
+	}
+	if resource != nil && resource.Host != "" {
+		return parsed.Host == resource.Host
+	}
+	return true
+}
+
 func FetchMetadata(ctx context.Context, metadataURL string, client *http.Client) (meta Metadata, err error) {
 
 	metadataURL = strings.TrimSpace(metadataURL)
@@ -50,9 +67,27 @@ func FetchMetadata(ctx context.Context, metadataURL string, client *http.Client)
 		err = fmt.Errorf("token: metadata URL is empty")
 		return
 	}
+	pinned, parseErr := url.Parse(metadataURL)
+	if parseErr != nil || pinned.Host == "" {
+		err = fmt.Errorf("token: invalid metadata URL")
+		return
+	}
 	if client == nil {
 		client = http.DefaultClient
 	}
+	
+	
+	pinnedClient := *client
+	pinnedClient.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if req.URL.Host != pinned.Host || req.URL.Scheme != pinned.Scheme {
+			return http.ErrUseLastResponse
+		}
+		if len(via) >= 10 {
+			return fmt.Errorf("token: stopped after 10 redirects")
+		}
+		return nil
+	}
+	client = &pinnedClient
 
 	var req *http.Request
 	if req, err = http.NewRequestWithContext(ctx, http.MethodGet, metadataURL, nil); err != nil {
@@ -71,7 +106,7 @@ func FetchMetadata(ctx context.Context, metadataURL string, client *http.Client)
 		return
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		err = fmt.Errorf("token: metadata status %d", resp.StatusCode)
+		err = metaStatusError{code: resp.StatusCode}
 		return
 	}
 	if err = json.Unmarshal(body, &meta); err != nil {

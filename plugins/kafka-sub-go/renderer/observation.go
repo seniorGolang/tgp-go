@@ -86,7 +86,15 @@ func (r *Renderer) writeDecodeRecord(group *Group, metrics bool, log bool, contr
 
 	group.Var().Id("event").Add(r.eventType(contract, method))
 	r.writeDecode(group, metrics, log, contract, method, topic)
-	group.If(Err().Op("!=").Nil()).Block(Return(Qual("fmt", "Errorf").Call(Lit("decode "+contract.Name+"."+method.Name+": %w"), Err())))
+	group.If(Err().Op("!=").Nil()).BlockFunc(func(skipGroup *Group) {
+		// Poison pill: декодирование детерминировано — те же байты дадут ту же
+		// ошибку, попытки ничего не изменят. Запись логируется и пропускается,
+		// батч продолжается, Run не останавливается.
+		if log {
+			skipGroup.Id("client").Dot("logSkippedRecord").Call(Lit(topic), Id("record"), Err())
+		}
+		skipGroup.Continue()
+	})
 }
 
 func (r *Renderer) writeDecode(group *Group, metrics bool, log bool, contract *model.Contract, method *model.Method, topic string) {

@@ -34,8 +34,6 @@ func (r *transportRenderer) RenderTransportHeader() (err error) {
 func (r *transportRenderer) renderHeaderTypes(srcFile *GoFile) {
 
 	srcFile.Line().Type().Id("Header").Struct(
-		Id("SpanKey").String(),
-		Id("SpanValue").Any(),
 		Id("RequestKey").String(),
 		Id("RequestValue").Any(),
 		Id("ResponseKey").String(),

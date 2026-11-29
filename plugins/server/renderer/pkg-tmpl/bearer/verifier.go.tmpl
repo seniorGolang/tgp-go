@@ -6,6 +6,7 @@ import (
 	"container/list"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -16,9 +17,10 @@ import (
 )
 
 var (
-	jwksNegativeTTL = 30 * time.Second
-	jwksPositiveTTL = 10 * time.Minute
-	jwksCacheSize   = 1024
+	jwksNegativeTTL   = 30 * time.Second
+	jwksPositiveTTL   = 10 * time.Minute
+	jwksCacheSize     = 1024
+	jwksFlightTimeout = 30 * time.Second
 )
 
 var validJWTMethods = []string{
@@ -216,18 +218,25 @@ func (verifier *Verifier) keyFor(ctx context.Context, claims jwt.MapClaims, kid 
 	verifier.inflight[cacheKey] = load
 	verifier.mu.Unlock()
 
+	
+	
+	flightCtx, cancelFlight := context.WithTimeout(context.WithoutCancel(ctx), jwksFlightTimeout)
+	defer cancelFlight()
 	var loaded subjectKeys
-	loaded, err = verifier.fetchKeysFor(ctx, path)
+	loaded, err = verifier.fetchKeysFor(flightCtx, path)
 	now = time.Now()
 
 	verifier.mu.Lock()
-	if err == nil {
+	switch {
+	case err == nil:
 		loaded.expiresAt = now.Add(jwksPositiveTTL)
 		if _, found := loaded.keys[kid]; !found {
 			loaded.retryAt = now.Add(jwksNegativeTTL)
 		}
 		verifier.putJWKS(cacheKey, loaded)
-	} else {
+	case errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded):
+		
+	default:
 		verifier.failJWKS(cacheKey, now)
 	}
 	load.keys = loaded

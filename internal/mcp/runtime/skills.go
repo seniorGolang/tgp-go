@@ -12,7 +12,6 @@ import (
 	"strings"
 )
 
-// skillSource — каталог skills (точка использования, приватный контракт зависимости).
 type skillSource interface {
 	List(ctx context.Context, cursor string) (skills []Skill, nextCursor string, err error)
 	Get(ctx context.Context, uri string) (skill Skill, err error)
@@ -20,13 +19,10 @@ type skillSource interface {
 	Children(ctx context.Context, uri string) (resources []Resource, err error)
 }
 
-// SkillsListFunc — динамический skills/list.
 type SkillsListFunc func(ctx context.Context, cursor string, meta RequestMeta) (skills []Skill, nextCursor string, err error)
 
-// SkillGetFunc — динамический skills/get.
 type SkillGetFunc func(ctx context.Context, uri string, meta RequestMeta) (skill Skill, err error)
 
-// SkillCatalog — статический каталог skills с байтами файлов.
 type SkillCatalog struct {
 	skills []Skill
 	files  map[string]skillBytes
@@ -38,7 +34,6 @@ type skillBytes struct {
 	data []byte
 }
 
-// NewSkillCatalog создаёт пустой каталог.
 func NewSkillCatalog() (catalog *SkillCatalog) {
 
 	return &SkillCatalog{
@@ -47,7 +42,6 @@ func NewSkillCatalog() (catalog *SkillCatalog) {
 	}
 }
 
-// Add добавляет skill с файлами. resources="dynamic" если files пуст и dynamic=true.
 func (c *SkillCatalog) Add(uri string, frontmatter map[string]any, files map[string][]byte, mimeByURI map[string]string, dynamic bool) (err error) {
 
 	if c == nil {
@@ -170,7 +164,6 @@ func (c *SkillCatalog) Children(ctx context.Context, uri string) (resources []Re
 	return
 }
 
-// EnableSkills включает io.modelcontextprotocol/skills.
 func (s *Engine) EnableSkills(source skillSource, directoryRead bool) {
 
 	s.skills = source
@@ -277,7 +270,7 @@ func (s *Engine) replySkillsList(emitter Emitter, id json.RawMessage, skills []S
 		ResultType: ResultComplete,
 		Skills:     skills,
 		NextCursor: next,
-		TTLMs:      s.TTLMs,
+		TTLMs:      s.ttlMs(),
 		CacheScope: s.CacheScope,
 		Meta:       s.withServerMeta(nil),
 	})
@@ -307,7 +300,7 @@ func (s *Engine) handleSkillsGet(ctx context.Context, msg Message, meta RequestM
 	return s.replyResult(emitter, msg.ID, GetSkillResult{
 		ResultType: ResultComplete,
 		Skill:      skill,
-		TTLMs:      s.TTLMs,
+		TTLMs:      s.ttlMs(),
 		CacheScope: s.CacheScope,
 		Meta:       s.withServerMeta(nil),
 	})

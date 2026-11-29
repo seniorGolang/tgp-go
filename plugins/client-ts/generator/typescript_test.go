@@ -84,7 +84,78 @@ func tscTestProject() (project *model.Project) {
 					{Name: "correlationId", TypeID: "string"},
 				},
 			}},
-		}},
+		},
+			{
+				Name:    "Live",
+				PkgPath: "example/contracts",
+				Annotations: tags.DocTags{
+					model.TagServerWS:   "",
+					model.TagServerSSE:  "",
+					model.TagHTTPPrefix: "api/v1",
+					model.TagWSPath:     "/ws/live",
+				},
+				Methods: []*model.Method{
+					{
+						Name: "Subscribe",
+						Annotations: tags.DocTags{
+							model.TagStream:  model.StreamModeServer,
+							model.TagSSEPath: "/sse/live/subscribe",
+						},
+						Args: []*model.Variable{
+							{Name: "ctx", TypeID: "context:Context"},
+							{Name: "symbol", TypeID: "string"},
+						},
+						Results: []*model.Variable{
+							{Name: "ticks", ChanOf: &model.TypeRef{TypeID: "string"}, ChanDirection: 2},
+							{Name: "count", TypeID: "int"},
+							{Name: "err", TypeID: "error"},
+						},
+					},
+					{
+						Name:        "Chat",
+						Annotations: tags.DocTags{model.TagStream: model.StreamModeBidi},
+						Args: []*model.Variable{
+							{Name: "ctx", TypeID: "context:Context"},
+							{Name: "in", ChanOf: &model.TypeRef{TypeID: "string"}, ChanDirection: 1},
+						},
+						Results: []*model.Variable{
+							{Name: "out", ChanOf: &model.TypeRef{TypeID: "string"}, ChanDirection: 2},
+							{Name: "err", TypeID: "error"},
+						},
+					},
+				},
+			},
+		},
+	}
+}
+
+// TestGenerateClient_streamAckWiring — ack-метод (non-chan результат)
+// импортирует exchange-тип и передаёт expectsAck=true; метод без ack — false.
+func TestGenerateClient_streamAckWiring(t *testing.T) {
+
+	dir := t.TempDir()
+	if err := GenerateClient(tscTestProject(), dir, Options{}); err != nil {
+		t.Fatalf("GenerateClient: %v", err)
+	}
+	source, err := os.ReadFile(filepath.Join(dir, "live.ts"))
+	if err != nil {
+		t.Fatalf("read live.ts: %v", err)
+	}
+	text := string(source)
+	if !strings.Contains(text, "import {type ResponseLiveSubscribe}") {
+		t.Fatalf("ack exchange type must be imported:\n%s", text)
+	}
+	if !strings.Contains(text, "streamWebSocket<string, ResponseLiveSubscribe>(") {
+		t.Fatalf("ack method must type TAck from the exchange:\n%s", text)
+	}
+	if !strings.Contains(text, ", true)") {
+		t.Fatalf("ack method must pass expectsAck=true:\n%s", text)
+	}
+	if !strings.Contains(text, ", false)") {
+		t.Fatalf("no-ack method must pass expectsAck=false:\n%s", text)
+	}
+	if !strings.Contains(text, "streamWebSocket<string>(") {
+		t.Fatalf("no-ack method must keep the void generator:\n%s", text)
 	}
 }
 

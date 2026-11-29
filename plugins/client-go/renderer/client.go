@@ -71,7 +71,9 @@ func (r *ClientRenderer) RenderClient() (err error) {
 			bg.If(Id("name").Op("==").Lit("_astg_go_").Op("+").Id("VersionASTg")).Block(
 				Id("name").Op("=").Lit("astg_go_").Op("+").Id("VersionASTg"),
 			)
+			bg.Id("dialer").Op(":=").Op("&").Qual(PackageNet, "Dialer").Values(Dict{Id("Timeout"): Qual(PackageTime, "Second").Op("*").Lit(10), Id("KeepAlive"): Qual(PackageTime, "Second").Op("*").Lit(30)})
 			bg.Id("defaultTransport").Op(":=").Op("&").Qual(PackageHTTP, "Transport").Values(Dict{
+				Id("DialContext"):           Id("dialer").Dot("DialContext"),
 				Id("DisableKeepAlives"):     False(),
 				Id("ExpectContinueTimeout"): Qual(PackageTime, "Second").Op("*").Lit(1),
 				Id("ForceAttemptHTTP2"):     True(),
@@ -139,6 +141,11 @@ func (r *ClientRenderer) RenderClient() (err error) {
 			bg.If(Id("cli").Dot("tlsConfig").Op("==").Nil().Op("||").Id("cli").Dot("httpClient").Op("==").Nil()).Block(
 				Return(),
 			)
+			// Глобальный http.DefaultTransport не мутируется: TLS-конфиг
+			// вписывается в клон, а не в общий транспорт.
+			bg.If(Id("cli").Dot("httpClient").Dot("Transport").Op("==").Qual(PackageHTTP, "DefaultTransport")).Block(
+				Id("cli").Dot("httpClient").Dot("Transport").Op("=").Qual(PackageHTTP, "DefaultTransport").Assert(Op("*").Qual(PackageHTTP, "Transport")).Dot("Clone").Call(),
+			)
 			bg.If(List(Id("transport"), Id("ok")).Op(":=").Id("httpTransportOf").Call(Id("cli").Dot("httpClient").Dot("Transport")).Op(";").Id("ok")).Block(
 				Id("transport").Dot("TLSClientConfig").Op("=").Id("cli").Dot("tlsConfig"),
 				Return(),
@@ -160,7 +167,18 @@ func (r *ClientRenderer) RenderClient() (err error) {
 			)
 			if r.hasApp2AppAuth() {
 				bg.If(Id("cli").Dot("authSkip")).Block(Return())
-				bg.If(Id("cli").Dot("tokenURL").Op("==").Lit("").Op("||").Id("cli").Dot("assertion").Dot("Subject").Op("==").Lit("").Op("||").Id("cli").Dot("assertion").Dot("KeyID").Op("==").Lit("").Op("||").Id("cli").Dot("assertion").Dot("PrivateKey").Op("==").Lit("")).Block(Return())
+				// Неполная auth-конфигурация не проходит молча: перечень
+				// отсутствующих полей — в лог.
+				bg.If(Id("cli").Dot("tokenURL").Op("==").Lit("").Op("||").Id("cli").Dot("assertion").Dot("Subject").Op("==").Lit("").Op("||").Id("cli").Dot("assertion").Dot("KeyID").Op("==").Lit("").Op("||").Id("cli").Dot("assertion").Dot("PrivateKey").Op("==").Lit("")).BlockFunc(func(wg *Group) {
+					wg.Qual(PackageSlog, "Error").Call(
+						Lit("client: incomplete app2app auth configuration, bearer transport skipped"),
+						Qual(PackageSlog, "Bool").Call(Lit("tokenURL"), Id("cli").Dot("tokenURL").Op("==").Lit("")),
+						Qual(PackageSlog, "Bool").Call(Lit("subject"), Id("cli").Dot("assertion").Dot("Subject").Op("==").Lit("")),
+						Qual(PackageSlog, "Bool").Call(Lit("keyID"), Id("cli").Dot("assertion").Dot("KeyID").Op("==").Lit("")),
+						Qual(PackageSlog, "Bool").Call(Lit("privateKey"), Id("cli").Dot("assertion").Dot("PrivateKey").Op("==").Lit("")),
+					)
+					wg.Return()
+				})
 				bg.Id("tokenURL").Op(":=").Id("cli").Dot("tokenURL")
 				bg.Id("assertion").Op(":=").Id("cli").Dot("assertion")
 				bg.Id("cli").Dot("httpClient").Dot("Transport").Op("=").Qual(tokenPkg, "Resource").Call(

@@ -13,7 +13,6 @@ import (
 func (r *Renderer) renderOptions() (err error) {
 
 	source := newSrcFile(r.pkgName)
-	source.Comment("Option конфигурирует Server.")
 	source.Type().Id("Option").Func().Params(Id("server").Op("*").Id("Server"))
 	source.Line()
 	source.Type().Id("serviceSet").StructFunc(func(group *Group) {
@@ -27,7 +26,6 @@ func (r *Renderer) renderOptions() (err error) {
 		Id("Validate").Params(Id("token").String()).Params(Id("err").Error()),
 	)
 	source.Line()
-	source.Comment("WithOriginAllowlist ограничивает Origin для Streamable HTTP.")
 	source.Func().Id("WithOriginAllowlist").Params(Id("origins").Op("...").String()).Params(Id("option").Id("Option")).Block(
 		Return(Func().Params(Id("server").Op("*").Id("Server")).Block(
 			If(Id("server").Dot("engine").Dot("OriginAllow").Op("==").Nil()).Block(
@@ -39,35 +37,30 @@ func (r *Renderer) renderOptions() (err error) {
 		)),
 	)
 	source.Line()
-	source.Comment("WithRequestStateKey задаёт HMAC-ключ для MRTR requestState.")
 	source.Func().Id("WithRequestStateKey").Params(Id("key").Index().Byte()).Params(Id("option").Id("Option")).Block(
 		Return(Func().Params(Id("server").Op("*").Id("Server")).Block(
 			Id("server").Dot("engine").Dot("StateKey").Op("=").Append(Index().Byte().Values(), Id("key").Op("...")),
 		)),
 	)
 	source.Line()
-	source.Comment("WithTokenValidator включает проверку Bearer token на HTTP.")
 	source.Func().Id("WithTokenValidator").Params(Id("validator").Id("tokenValidator")).Params(Id("option").Id("Option")).Block(
 		Return(Func().Params(Id("server").Op("*").Id("Server")).Block(
 			Id("server").Dot("engine").Dot("Authorize").Op("=").Id("validator").Dot("Validate"),
 		)),
 	)
 	source.Line()
-	source.Comment("WithListPageSize задаёт размер страницы tools/prompts/templates/static resources list.")
 	source.Func().Id("WithListPageSize").Params(Id("size").Int()).Params(Id("option").Id("Option")).Block(
 		Return(Func().Params(Id("server").Op("*").Id("Server")).Block(
 			Id("server").Dot("engine").Dot("ListPageSize").Op("=").Id("size"),
 		)),
 	)
 	source.Line()
-	source.Comment("WithTaskStore задаёт store для Tasks extension (до EnableTasks в New).")
 	source.Func().Id("WithTaskStore").Params(Id("store").Id("TaskStore")).Params(Id("option").Id("Option")).Block(
 		Return(Func().Params(Id("server").Op("*").Id("Server")).Block(
 			Id("server").Dot("engine").Dot("tasks").Op("=").Id("store"),
 		)),
 	)
 	source.Line()
-	source.Comment("WithProtectedResource задаёт RFC 9728 Protected Resource Metadata.")
 	source.Func().Id("WithProtectedResource").Params(Id("meta").Id("ProtectedResource")).Params(Id("option").Id("Option")).Block(
 		Return(Func().Params(Id("server").Op("*").Id("Server")).Block(
 			Id("server").Dot("engine").Dot("SetProtectedResource").Call(Id("meta")),
@@ -83,7 +76,6 @@ func (r *Renderer) renderOptions() (err error) {
 func (r *Renderer) emitContractOption(source *GoFile, contract *model.Contract) {
 
 	field := lowerFirst(contract.Name)
-	source.Commentf("%s регистрирует реализацию контракта %s.", contract.Name, contract.Name)
 	source.Func().Id(contract.Name).Params(Id("impl").Id(field)).Params(Id("option").Id("Option")).Block(
 		Return(Func().Params(Id("server").Op("*").Id("Server")).Block(
 			Id("server").Dot("services").Dot(field).Op("=").Id("impl"),

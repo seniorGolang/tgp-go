@@ -4,7 +4,6 @@ package renderer
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"strings"
 
@@ -17,8 +16,14 @@ import (
 
 func (r *ClientRenderer) httpClientMethodFunc(ctx context.Context, contract *model.Contract, method *model.Method, _outDir string) Code {
 
-	c := Comment(fmt.Sprintf("%s performs the %s operation.", method.Name, method.Name))
-	c.Line()
+	docs := filterDocsComments(method.Docs)
+	c := Empty()
+	for _, doc := range docs {
+		c = c.Comment(doc)
+	}
+	if len(docs) > 0 {
+		c.Line()
+	}
 	c.Func().Params(Id("cli").Op("*").Id("Client" + contract.Name)).
 		Id(method.Name).
 		Params(r.clientMethodParams(ctx, contract, method)).Params(r.funcDefinitionParams(ctx, method.Results)).
@@ -41,7 +46,9 @@ func (r *ClientRenderer) httpClientMethodFunc(ctx context.Context, contract *mod
 			bg.Line()
 			pathSegments := strings.Split(fullURLPath, "/")
 			pathJoinArgs := make([]Code, 0, len(pathSegments)+1)
+			escapedJoinArgs := make([]Code, 0, len(pathSegments)+1)
 			pathJoinArgs = append(pathJoinArgs, Lit("/"))
+			escapedJoinArgs = append(escapedJoinArgs, Lit("/"))
 			for _, seg := range pathSegments {
 				if seg == "" {
 					continue
@@ -49,13 +56,20 @@ func (r *ClientRenderer) httpClientMethodFunc(ctx context.Context, contract *mod
 				if after, ok := strings.CutPrefix(seg, ":"); ok {
 					paramName := after
 					paramVar := r.argByPathParamName(contract, method, paramName)
-					pathJoinArgs = append(pathJoinArgs, Qual(PackageURL, "PathEscape").Call(r.varToString(ctx, paramVar)))
+					paramValue := r.varToString(ctx, paramVar)
+					pathJoinArgs = append(pathJoinArgs, paramValue)
+					escapedJoinArgs = append(escapedJoinArgs, Qual(PackageURL, "PathEscape").Call(paramValue))
 				} else {
 					pathJoinArgs = append(pathJoinArgs, Lit(seg))
+					escapedJoinArgs = append(escapedJoinArgs, Lit(seg))
 				}
 			}
 			bg.Id("routePath").Op(":=").Qual(PackagePath, "Join").Call(pathJoinArgs...)
+			bg.Id("escapedPath").Op(":=").Qual(PackagePath, "Join").Call(escapedJoinArgs...)
+			// Сырые сегменты — в Path, экранированные — в RawPath: String()
+			// использует RawPath как есть, двойного кодирования нет.
 			bg.Id("baseURL").Dot("Path").Op("=").Id("joinEndpointPath").Call(Id("baseURL").Dot("Path"), Id("routePath"))
+			bg.Id("baseURL").Dot("RawPath").Op("=").Id("joinEndpointPath").Call(Id("baseURL").Dot("RawPath"), Id("escapedPath"))
 			bg.Id("baseURL").Dot("RawQuery").Op("=").Lit("")
 			bg.Line()
 

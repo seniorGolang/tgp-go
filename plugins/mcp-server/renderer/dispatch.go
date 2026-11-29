@@ -84,7 +84,7 @@ func (r *Renderer) emitToolCallBody(group *Group, _contract *model.Contract, met
 		group.Var().Id("requiredArgs").Map(String()).Qual("encoding/json", "RawMessage")
 		group.If(Len(Id("arguments")).Op(">").Lit(0)).Block(
 			If(Id("err").Op("=").Qual("encoding/json", "Unmarshal").Call(Id("arguments"), Op("&").Id("requiredArgs")), Id("err").Op("!=").Nil()).Block(
-				Return(Id("ToolResultFromError").Call(Id("err").Dot("Error").Call()), Nil()),
+				Return(Id("ToolResultFromError").Call(Lit("invalid arguments")), Nil()),
 			),
 		)
 		for _, key := range keys {
@@ -102,12 +102,12 @@ func (r *Renderer) emitToolCallBody(group *Group, _contract *model.Contract, met
 			group.Var().Id("payload").Map(String()).Any()
 			group.If(Len(Id("arguments")).Op(">").Lit(0)).Block(
 				If(Id("err").Op("=").Qual("encoding/json", "Unmarshal").Call(Id("arguments"), Op("&").Id("payload")), Id("err").Op("!=").Nil()).Block(
-					Return(Id("ToolResultFromError").Call(Id("err").Dot("Error").Call()), Nil()),
+					Return(Id("ToolResultFromError").Call(Lit("invalid arguments")), Nil()),
 				),
 				If(List(Id("raw"), Id("ok")).Op(":=").Id("payload").Index(Lit(arg.Name)), Id("ok")).Block(
 					Id("encoded").Op(",").Id("_").Op(":=").Qual("encoding/json", "Marshal").Call(Id("raw")),
 					If(Id("err").Op("=").Qual("encoding/json", "Unmarshal").Call(Id("encoded"), Op("&").Id(local)), Id("err").Op("!=").Nil()).Block(
-						Return(Id("ToolResultFromError").Call(Id("err").Dot("Error").Call()), Nil()),
+						Return(Id("ToolResultFromError").Call(Lit("invalid arguments")), Nil()),
 					),
 				),
 			)
@@ -116,7 +116,7 @@ func (r *Renderer) emitToolCallBody(group *Group, _contract *model.Contract, met
 				Id("decoder").Op(":=").Qual("encoding/json", "NewDecoder").Call(Qual("bytes", "NewReader").Call(Id("arguments"))),
 				Id("decoder").Dot("DisallowUnknownFields").Call(),
 				If(Id("err").Op("=").Id("decoder").Dot("Decode").Call(Op("&").Id(local)), Id("err").Op("!=").Nil()).Block(
-					Return(Id("ToolResultFromError").Call(Id("err").Dot("Error").Call()), Nil()),
+					Return(Id("ToolResultFromError").Call(Lit("invalid arguments")), Nil()),
 				),
 			)
 		}
@@ -125,7 +125,7 @@ func (r *Renderer) emitToolCallBody(group *Group, _contract *model.Contract, met
 		group.Var().Id("payload").Map(String()).Qual("encoding/json", "RawMessage")
 		group.If(Len(Id("arguments")).Op(">").Lit(0)).Block(
 			If(Id("err").Op("=").Qual("encoding/json", "Unmarshal").Call(Id("arguments"), Op("&").Id("payload")), Id("err").Op("!=").Nil()).Block(
-				Return(Id("ToolResultFromError").Call(Id("err").Dot("Error").Call()), Nil()),
+				Return(Id("ToolResultFromError").Call(Lit("invalid arguments")), Nil()),
 			),
 		)
 		for _, arg := range args {
@@ -133,7 +133,7 @@ func (r *Renderer) emitToolCallBody(group *Group, _contract *model.Contract, met
 			group.Var().Id(local).Add(r.typeCode(&arg.TypeRef))
 			group.If(List(Id("raw"), Id("ok")).Op(":=").Id("payload").Index(Lit(arg.Name)), Id("ok")).Block(
 				If(Id("err").Op("=").Qual("encoding/json", "Unmarshal").Call(Id("raw"), Op("&").Id(local)), Id("err").Op("!=").Nil()).Block(
-					Return(Id("ToolResultFromError").Call(Id("err").Dot("Error").Call()), Nil()),
+					Return(Id("ToolResultFromError").Call(Lit("invalid arguments")), Nil()),
 				),
 			)
 			params = append(params, Id(local))
@@ -146,7 +146,8 @@ func (r *Renderer) emitToolCallBody(group *Group, _contract *model.Contract, met
 			If(List(Id("_"), Id("ok")).Op(":=").Id("AsInputRequired").Call(Id("err")), Id("ok")).Block(
 				Return(Id("result"), Id("err")),
 			),
-			Return(Id("ToolResultFromError").Call(Id("err").Dot("Error").Call()), Nil()),
+			Qual("log/slog", "Error").Call(Lit("tool call failed"), Qual("log/slog", "String").Call(Lit("tool"), Id("name")), Qual("log/slog", "Any").Call(Lit("error"), Err())),
+			Return(Id("ToolResultFromError").Call(Lit("internal error")), Nil()),
 		)
 		group.Return(Id("ToolResultFromValue").Call(Map(String()).Any().Values(), Lit(contentMode), False()))
 		return
@@ -158,7 +159,8 @@ func (r *Renderer) emitToolCallBody(group *Group, _contract *model.Contract, met
 			If(List(Id("_"), Id("ok")).Op(":=").Id("AsInputRequired").Call(Id("err")), Id("ok")).Block(
 				Return(Id("result"), Id("err")),
 			),
-			Return(Id("ToolResultFromError").Call(Id("err").Dot("Error").Call()), Nil()),
+			Qual("log/slog", "Error").Call(Lit("tool call failed"), Qual("log/slog", "String").Call(Lit("tool"), Id("name")), Qual("log/slog", "Any").Call(Lit("error"), Err())),
+			Return(Id("ToolResultFromError").Call(Lit("internal error")), Nil()),
 		)
 		group.Return(Id(toolResultHelper(r.project, results[0])).Call(Id(local), Lit(contentMode), False()))
 		return
@@ -176,7 +178,7 @@ func (r *Renderer) emitToolCallBody(group *Group, _contract *model.Contract, met
 		If(List(Id("_"), Id("ok")).Op(":=").Id("AsInputRequired").Call(Id("err")), Id("ok")).Block(
 			Return(Id("result"), Id("err")),
 		),
-		Return(Id("ToolResultFromError").Call(Id("err").Dot("Error").Call()), Nil()),
+		Return(Id("ToolResultFromError").Call(Id("internalMessage")), Nil()),
 	)
 	dict := Dict{}
 	for index, res := range results {
@@ -599,9 +601,14 @@ func (r *Renderer) emitResourcesConvert(group *Group, result *model.Variable) {
 
 func methodDescription(project *model.Project, contract *model.Contract, method *model.Method) (desc string) {
 
-	desc = strings.TrimSpace(model.GetAnnotationValue(project, contract, method, nil, "desc", ""))
+	// Метод-level аннотации приоритетны: desc/summary контракта не должны
+	// затирать собственные описания методов (M-8).
+	desc = strings.TrimSpace(method.Annotations["desc"])
 	if desc == "" {
-		desc = strings.TrimSpace(model.GetAnnotationValue(project, contract, method, nil, "summary", ""))
+		desc = strings.TrimSpace(method.Annotations["summary"])
+	}
+	if desc == "" {
+		desc = strings.TrimSpace(model.GetAnnotationValue(project, contract, method, nil, "desc", ""))
 	}
 	return desc
 }

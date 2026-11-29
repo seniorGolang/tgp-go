@@ -180,6 +180,7 @@ GetProfile(ctx context.Context, token string) (result dto.Profile, err error)
 | `ws-server` | WebSocket stream transport | `// @tg ws-server` |
 | `sse-server` | SSE server-stream | `// @tg sse-server` |
 | `kafka` | Контракт событий Kafka (kafka-pub-go / kafka-sub-go) | `// @tg kafka` |
+| legacy `kafka-consumer` / `kafka-publisher` | **отклоняются** валидатором — мигрируйте на `@tg kafka` | — |
 | `log` / `trace` / `metrics` | Наблюдаемость по интерфейсу | `// @tg log` |
 | `http-prefix=<префикс>` | Префикс URL | `// @tg http-prefix=api/v1` |
 | `swaggerTags=<тег1,тег2>` | Теги OpenAPI | `// @tg swaggerTags=users,api` |

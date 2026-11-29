@@ -39,6 +39,9 @@ func TestSkillsExtension(t *testing.T) {
 	server := runtime.NewEngine(runtime.Implementation{Name: "demo", Version: "1.0.0"})
 	server.EnableSkills(catalog, true)
 	server.EnsureCapabilities(false)
+	// Сырой нулевой TTLMs не должен попадать в ответы: клиент видит
+	// эффективный TTL сессий (60000), а не omitempty-нуль.
+	server.TTLMs = 0
 
 	discover := postMCP(t, server, "server/discover", discoverBody(), map[string]string{"Mcp-Method": "server/discover"})
 	if !strings.Contains(discover, `"io.modelcontextprotocol/skills"`) {
@@ -53,6 +56,9 @@ func TestSkillsExtension(t *testing.T) {
 	if !strings.Contains(list, `"skill://code-review/SKILL.md"`) {
 		t.Fatalf("list=%s", list)
 	}
+	if !strings.Contains(list, `"ttlMs":60000`) {
+		t.Fatalf("list must report effective ttl, got %s", list)
+	}
 	sum := sha256.Sum256([]byte(skillMD))
 	wantDigest := "sha256:" + hex.EncodeToString(sum[:])
 	if !strings.Contains(list, wantDigest) {
@@ -63,6 +69,9 @@ func TestSkillsExtension(t *testing.T) {
 	get := postMCP(t, server, "skills/get", getBody, map[string]string{"Mcp-Method": "skills/get"})
 	if !strings.Contains(get, `"code-review"`) {
 		t.Fatalf("get=%s", get)
+	}
+	if !strings.Contains(get, `"ttlMs":60000`) {
+		t.Fatalf("get must report effective ttl, got %s", get)
 	}
 
 	readBody := metaRPC(4, "resources/read", map[string]any{"uri": "skill://code-review/SKILL.md"})
@@ -82,6 +91,7 @@ func TestSkillsExtension(t *testing.T) {
 
 	unknown := metaRPC(6, "skills/get", map[string]any{"uri": "skill://missing/SKILL.md"})
 	req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(unknown))
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("Mcp-Protocol-Version", "2026-07-28")
 	req.Header.Set("Mcp-Method", "skills/get")
@@ -108,6 +118,7 @@ func TestTasksExtension(t *testing.T) {
 
 	noExt := metaRPC(1, "tools/call", map[string]any{"name": "long", "arguments": map[string]any{}})
 	req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(noExt))
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("Mcp-Protocol-Version", "2026-07-28")
 	req.Header.Set("Mcp-Method", "tools/call")
@@ -179,6 +190,7 @@ func postMCP(t *testing.T, server *runtime.Engine, method string, body []byte, h
 
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("Mcp-Protocol-Version", "2026-07-28")
 	for key, value := range headers {

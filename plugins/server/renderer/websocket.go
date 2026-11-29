@@ -23,16 +23,13 @@ func (r *contractRenderer) RenderWebSocket() (err error) {
 	srcFile.ImportName(PackageErrors, "errors")
 	srcFile.ImportName(PackageStrings, "strings")
 	srcFile.ImportName(PackageTime, "time")
+	srcFile.ImportName("net/url", "url")
 	srcFile.ImportName(r.contract.PkgPath, filepath.Base(r.contract.PkgPath))
 	srcFile.ImportName(PackageFiberWebsocket, "websocket")
 	srcFile.ImportName(r.pkgPath(r.outDir)+"/stream", "stream")
 
 	typeGen := types.NewGenerator(r.project, &srcFile)
-	srcFile.Type().Id("ws" + r.contract.Name + "Conn").Struct(Id("c").Op("*").Qual(PackageFiberWebsocket, "Conn"))
-	srcFile.Line().Add(r.wsReadJSON())
-	srcFile.Line().Add(r.wsWriteJSON())
-	srcFile.Line().Add(r.wsSetWriteDeadline())
-	srcFile.Line().Add(r.wsClose())
+	// Адаптер conn->stream.Conn общий на пакет: wsConn в server.go (transport-connections).
 	srcFile.Line().Add(r.wsServe())
 
 	for _, method := range r.contract.Methods {
@@ -41,38 +38,6 @@ func (r *contractRenderer) RenderWebSocket() (err error) {
 		}
 	}
 	return srcFile.Save(path.Join(r.outDir, strings.ToLower(r.contract.Name)+"-websocket.go"))
-}
-
-func (r *contractRenderer) wsReadJSON() (c Code) {
-
-	return Func().Params(Id("conn").Op("*").Id("ws" + r.contract.Name + "Conn")).Id("ReadJSON").
-		Params(Id("value").Any()).Params(Id("err").Error()).Block(
-		Return(Id("conn").Dot("c").Dot("ReadJSON").Call(Id("value"))),
-	)
-}
-
-func (r *contractRenderer) wsWriteJSON() (c Code) {
-
-	return Func().Params(Id("conn").Op("*").Id("ws" + r.contract.Name + "Conn")).Id("WriteJSON").
-		Params(Id("value").Any()).Params(Id("err").Error()).Block(
-		Return(Id("conn").Dot("c").Dot("WriteJSON").Call(Id("value"))),
-	)
-}
-
-func (r *contractRenderer) wsSetWriteDeadline() (c Code) {
-
-	return Func().Params(Id("conn").Op("*").Id("ws" + r.contract.Name + "Conn")).Id("SetWriteDeadline").
-		Params(Id("deadline").Qual(PackageTime, "Time")).Params(Id("err").Error()).Block(
-		Return(Id("conn").Dot("c").Dot("SetWriteDeadline").Call(Id("deadline"))),
-	)
-}
-
-func (r *contractRenderer) wsClose() (c Code) {
-
-	return Func().Params(Id("conn").Op("*").Id("ws" + r.contract.Name + "Conn")).Id("Close").
-		Params().Params(Id("err").Error()).Block(
-		Return(Id("conn").Dot("c").Dot("Close").Call()),
-	)
 }
 
 func (r *contractRenderer) wsServe() (c Code) {
@@ -88,6 +53,23 @@ func (r *contractRenderer) wsServe() (c Code) {
 				Id("conn").Dot("SetReadLimit").Call(Id("http").Dot("srv").Dot("maxWSMessageSize")),
 			),
 		)
+		// SameOrigin: сверяется только непустой Origin — браузер всегда шлёт
+		// Origin на WS-handshake, пустой означает не-браузера и допускается.
+		// Основная проверка выполняется в middleware до апгрейда (403); здесь —
+		// close-fallback для hijacked-соединения.
+		bg.If(Id("http").Dot("srv").Op("!=").Nil().Op("&&").Id("http").Dot("srv").Dot("wsOriginSame")).BlockFunc(func(og *Group) {
+			og.Id("origin").Op(":=").Id("conn").Dot("Headers").Call(Lit("Origin"))
+			og.If(Id("origin").Op("!=").Lit("")).BlockFunc(func(hg *Group) {
+				hg.Id("host").Op(":=").Id("conn").Dot("Headers").Call(Lit("X-Forwarded-Host"))
+				hg.If(Id("host").Op("==").Lit("")).Block(
+					Id("host").Op("=").Id("conn").Dot("Headers").Call(Lit("Host")),
+				)
+				hg.If(Op("!").Id("wsOriginMatches").Call(Id("origin"), Id("host"))).Block(
+					Id("_").Op("=").Id("conn").Dot("Close").Call(),
+					Return(),
+				)
+			})
+		})
 		bg.Id("handlers").Op(":=").Map(String()).Qual(streamPath, "Handler").Values(DictFunc(func(dg Dict) {
 			for _, method := range r.contract.Methods {
 				if !model.MethodIsWS(r.project, r.contract, method) {
@@ -114,17 +96,13 @@ func (r *contractRenderer) wsServe() (c Code) {
 		)
 		if needsOverlay {
 			bg.Id("overlay").Op(":=").Map(String()).String().Values()
+			// Overlay строго из аннотированного источника: нет значения — параметр
+			// пуст (query-fallback для |explicit кредов удалён, T-14).
 			for _, name := range headerNames {
 				bg.Id("overlay").Index(Lit(name)).Op("=").Qual(PackageStrings, "Clone").Call(Id("conn").Dot("Headers").Call(Lit(name)))
-				bg.If(Id("overlay").Index(Lit(name)).Op("==").Lit("")).Block(
-					Id("overlay").Index(Lit(name)).Op("=").Qual(PackageStrings, "Clone").Call(Id("conn").Dot("Query").Call(Lit(name))),
-				)
 			}
 			for _, name := range cookieNames {
 				bg.Id("overlay").Index(Lit(name)).Op("=").Qual(PackageStrings, "Clone").Call(Id("conn").Dot("Cookies").Call(Lit(name)))
-				bg.If(Id("overlay").Index(Lit(name)).Op("==").Lit("")).Block(
-					Id("overlay").Index(Lit(name)).Op("=").Qual(PackageStrings, "Clone").Call(Id("conn").Dot("Query").Call(Lit(name))),
-				)
 			}
 			for _, name := range queryNames {
 				bg.Id("overlay").Index(Lit(name)).Op("=").Qual(PackageStrings, "Clone").Call(Id("conn").Dot("Query").Call(Lit(name)))
@@ -140,10 +118,10 @@ func (r *contractRenderer) wsServe() (c Code) {
 		bg.Id("writeTimeout").Op(":=").Qual(PackageTime, "Duration").Call(Lit(0))
 		bg.If(Id("http").Dot("srv").Op("!=").Nil()).Block(
 			Id("maxOpenStreams").Op("=").Id("http").Dot("srv").Dot("maxOpenStreams"),
-			Id("writeTimeout").Op("=").Id("http").Dot("srv").Dot("streamWriteTimeout"),
+			Id("writeTimeout").Op("=").Id("http").Dot("srv").Dot("effectiveStreamWriteTimeout").Call(),
 		)
 		bg.Id("session").Op(":=").Qual(streamPath, "NewSession").Call(
-			Op("&").Id("ws"+r.contract.Name+"Conn").Values(Dict{Id("c"): Id("conn")}),
+			Op("&").Id("wsConn").Values(Dict{Id("c"): Id("conn")}),
 			Id("handlers"),
 			Id("maxOpenStreams"),
 			Id("writeTimeout"),
@@ -153,7 +131,7 @@ func (r *contractRenderer) wsServe() (c Code) {
 			Id("streamID").Op("=").Id("http").Dot("srv").Dot("registerStream").Call(Id("session")),
 			Defer().Id("http").Dot("srv").Dot("unregisterStream").Call(Id("streamID")),
 		)
-		bg.Id("session").Dot("Serve").Call(Id("ctx"))
+		bg.Id("session").Dot("ServeLive").Call(Id("ctx"), Lit(0))
 	})
 }
 
@@ -178,7 +156,12 @@ func (r *contractRenderer) wsHandler(srcFile *GoFile, typeGen *types.Generator, 
 			bg.Var().Id("request").Id(requestStructName(r.contract.Name, method.Name))
 			bg.If(Len(Id("requestBase").Dot("Params")).Op(">").Lit(0)).Block(
 				If(Err().Op("=").Qual(PackageStdJSON, "Unmarshal").Call(Id("requestBase").Dot("Params"), Op("&").Id("request")).Op(";").Err().Op("!=").Nil()).Block(
-					Return(Nil(), Qual(PackageFmt, "Errorf").Call(Lit("invalid params: %w"), Err())),
+					// Типизированная ошибка с кодом: publicRPCError пропускает
+					// её как есть, клиент видит -32602, а не маскированный internal.
+					Return(Nil(), Op("&").Qual(streamPath, "Error").Values(Dict{
+						Id("Code"):    Qual(streamPath, "InvalidParamsError"),
+						Id("Message"): Lit("invalid params: ").Op("+").Err().Dot("Error").Call(),
+					})),
 				),
 			)
 			bg.Add(r.applyOverlayFromContext(srcFile, typeGen, method, errBody, false))
@@ -231,7 +214,7 @@ func (r *contractRenderer) wsHandler(srcFile *GoFile, typeGen *types.Generator, 
 					lg.Id("response").Dot(r.responseStructFieldName(method, variable))
 				}
 				lg.Err()
-			}).Op("=").Id("http").Dot("svc").Dot(method.Name).CallFunc(func(cg *Group) {
+			}).Op("=").Id("http").Dot("svc").Dot(toLowerCamel(method.Name)).CallFunc(func(cg *Group) {
 				cg.Add(callCtx)
 				for _, arg := range argsWithoutContext(method) {
 					if model.TypeRefIsChan(r.project, &arg.TypeRef) {
@@ -245,10 +228,19 @@ func (r *contractRenderer) wsHandler(srcFile *GoFile, typeGen *types.Generator, 
 				Return(Nil(), Err()),
 			)
 			if outName != "" {
+				if len(nonChanResults) > 0 {
+					// Ack: результат подписки доставляется до начала потока,
+					// чтобы клиент получил non-chan результаты синхронно.
+					bg.If(Err().Op("=").Id("session").Dot("WriteResult").Call(Id("requestBase").Dot("ID"), Id("response")).Op(";").Err().Op("!=").Nil()).Block(
+						Return(Nil(), Err()),
+					)
+				}
 				bg.If(Err().Op("=").Qual(streamPath, "PumpOutTyped").Types(typeGen.FieldTypeFromTypeRef(outElement, false)).
 					Call(callCtx, Id("session"), Id("requestBase").Dot("ID"), Id(outName)).Op(";").Err().Op("!=").Nil()).Block(
 					Return(Nil(), Err()),
 				)
+				bg.Return(Qual(streamPath, "EmptyResult").Call(), Nil())
+				return
 			}
 			if len(nonChanResults) == 0 {
 				bg.Return(Qual(streamPath, "EmptyResult").Call(), Nil())

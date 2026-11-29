@@ -2,10 +2,7 @@ package errs
 
 import (
 	"fmt"
-	"maps"
 )
-
-var errorsMap = make(map[string]Error)
 
 type Error struct {
 	TrKey string `json:"trKey"`
@@ -13,38 +10,44 @@ type Error struct {
 	Data  any `json:"data,omitempty"`
 	Cause any `json:"cause,omitempty"`
 
-	msg     string
-	errCode int
+	msg      string
+	errCode  int
+	internal bool
 }
 
-func makeError(msg, trKey string, code int) Error {
+func makeError(msg, trKey string, code int) (err Error) {
 
 	errCode := -32603
 	if code != 0 {
 		errCode = code
 	}
-	return Error{msg: msg, TrKey: trKey, errCode: errCode}
+	err = Error{msg: msg, TrKey: trKey, errCode: errCode}
+	return
 }
 
-func (e Error) Unwrap() error {
+func (e Error) Unwrap() (unwrapped error) {
 
-	msg := e.msg
-	if e.Cause != nil || e.Data != nil {
-		return makeError(msg, e.TrKey, e.errCode)
+	if e.Cause == nil && e.Data == nil {
+		return nil
 	}
-	return nil
+	stripped := e
+	stripped.Data, stripped.Cause = nil, nil
+	unwrapped = stripped
+	return
 }
 
-func (e Error) WithData(data any) Error {
+func (e Error) WithData(data any) (out Error) {
 
 	e.Data = data
-	return e
+	out = e
+	return
 }
 
-func (e Error) WithCustomMsg(msg string) Error {
+func (e Error) WithCustomMsg(msg string) (out Error) {
 
 	e.msg = msg
-	return e
+	out = e
+	return
 }
 
 func (e Error) Error() (errStr string) {
@@ -58,31 +61,40 @@ func (e Error) Error() (errStr string) {
 	return e.msg + errStr
 }
 
-func (e Error) Code() int {
+func (e Error) Code() (code int) {
+
 	return e.errCode
 }
 
-func (e Error) SetCause(format string, a ...any) Error {
+func (e Error) WireInternal() (internal bool) {
+
+	return e.internal
+}
+
+func (e Error) markInternal() (out Error) {
+
+	e.internal = true
+	out = e
+	return
+}
+
+func (e Error) SetCause(format string, a ...any) (out Error) {
 
 	e.Cause = fmt.Sprintf(format, a...)
-	return e
+	out = e
+	return
 }
 
-func (e Error) SetCauseRaw(v any) Error {
+func (e Error) SetCauseRaw(v any) (out Error) {
 
 	e.Cause = v
-	return e
+	out = e
+	return
 }
 
-func (e Error) SetCode(code int) Error {
+func (e Error) SetCode(code int) (out Error) {
 
 	e.errCode = code
-	return e
-}
-
-func Map() (errors map[string]Error) {
-
-	errors = make(map[string]Error)
-	maps.Copy(errors, errorsMap)
+	out = e
 	return
 }

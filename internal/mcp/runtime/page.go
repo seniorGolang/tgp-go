@@ -7,9 +7,8 @@ import (
 	"strings"
 )
 
-const defaultListPageSize = 0 // 0 = без нарезки (весь список, без nextCursor)
+const defaultListPageSize = 0
 
-// DecodeCursor разбирает opaque cursor списка (десятичный offset).
 func DecodeCursor(cursor string) (offset int, err error) {
 
 	cursor = strings.TrimSpace(cursor)
@@ -22,7 +21,6 @@ func DecodeCursor(cursor string) (offset int, err error) {
 	return offset, nil
 }
 
-// EncodeCursor кодирует offset в cursor.
 func EncodeCursor(offset int) (cursor string) {
 
 	if offset <= 0 {
@@ -31,7 +29,6 @@ func EncodeCursor(offset int) (cursor string) {
 	return strconv.Itoa(offset)
 }
 
-// PageBounds возвращает полуинтервал [start,end) и nextCursor для списка длины total.
 func PageBounds(total int, cursor string, pageSize int) (start int, end int, next string, err error) {
 
 	if start, err = DecodeCursor(cursor); err != nil {

@@ -86,8 +86,7 @@ func Middleware(opts ...Option) (h fiber.Handler) {
 		start := time.Now()
 		requestMetricsAttrs := httpServerMetricAttributesFromRequest(ftx, cfg)
 		httpServerActiveRequests.Add(savedCtx, 1, metric.WithAttributes(requestMetricsAttrs...))
-		responseMetricAttrs := make([]attribute.KeyValue, 0, len(requestMetricsAttrs))
-		copy(responseMetricAttrs, requestMetricsAttrs)
+		responseMetricAttrs := append([]attribute.KeyValue(nil), requestMetricsAttrs...)
 		reqHeader := make(http.Header)
 		ftx.Request().Header.VisitAll(func(k, v []byte) {
 			reqHeader.Add(string(k), string(v))
@@ -116,14 +115,31 @@ func Middleware(opts ...Option) (h fiber.Handler) {
 			responseSize, _ = strconv.ParseInt(string(ftx.Response().Header.Peek("Content-Length")), 10, 64)
 		}
 		defer func() {
+			var panicked any
+			if r := recover(); r != nil {
+				err, ok := r.(error)
+				if !ok {
+					err = fmt.Errorf("%v", r)
+				}
+				span.RecordError(err)
+				span.SetStatus(codes.Error, err.Error())
+				
+				
+				span.End()
+				panicked = r
+			}
 			responseMetricAttrs = append(responseMetricAttrs, responseAttrs...)
 			httpServerActiveRequests.Add(savedCtx, -1, metric.WithAttributes(requestMetricsAttrs...))
 			httpServerDuration.Record(savedCtx, float64(time.Since(start).Microseconds())/1000, metric.WithAttributes(responseMetricAttrs...))
 			httpServerRequestSize.Record(savedCtx, requestSize, metric.WithAttributes(responseMetricAttrs...))
 			httpServerResponseSize.Record(savedCtx, responseSize, metric.WithAttributes(responseMetricAttrs...))
-			// SSE body streams after the handler returns; keep span context until the connection ends.
+			
 			if !isSSE {
 				ftx.SetContext(savedCtx)
+				span.End()
+			}
+			if panicked != nil {
+				panic(panicked)
 			}
 		}()
 		span.SetAttributes(responseAttrs...)
@@ -134,9 +150,6 @@ func Middleware(opts ...Option) (h fiber.Handler) {
 		cfg.Propagators.Inject(ftx.Context(), tracingHeaders)
 		for _, headerKey := range tracingHeaders.Keys() {
 			ftx.Set(headerKey, tracingHeaders.Get(headerKey))
-		}
-		if !isSSE {
-			span.End()
 		}
 		return nil
 	}

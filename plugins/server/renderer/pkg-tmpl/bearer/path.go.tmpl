@@ -4,12 +4,35 @@ package bearer
 import (
 {{- if .JWKSParams}}
 	"fmt"
-	"net/url"
 
 {{end}}
 	"github.com/golang-jwt/jwt/v5"
 )
 
+{{if .JWKSParams}}
+
+func validatePathSegment(segment, name string) (err error) {
+
+	if segment == "" || segment == "." || segment == ".." {
+		err = fmt.Errorf("bearer: path var %q is invalid", name)
+		return
+	}
+	for _, r := range segment {
+		if !validPathRune(r) {
+			err = fmt.Errorf("bearer: path var %q has invalid rune %q", name, r)
+			return
+		}
+	}
+	return
+}
+
+func validPathRune(r rune) (ok bool) {
+
+	ok = (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '-' || r == '_' || r == '.'
+	return
+}
+
+{{end}}
 func buildJWKSPath(claims jwt.MapClaims, kid string) (path string, cacheKey string, err error) {
 {{- if not .JWKSParams}}
 	_ = claims
@@ -24,6 +47,9 @@ func buildJWKSPath(claims jwt.MapClaims, kid string) (path string, cacheKey stri
 		err = fmt.Errorf("bearer: path var %q is missing", "kid")
 		return
 	}
+	if err = validatePathSegment(p{{$i}}, "kid"); err != nil {
+		return
+	}
 {{- else}}
 	var p{{$i}} string
 	var ok{{$i}} bool
@@ -34,7 +60,9 @@ func buildJWKSPath(claims jwt.MapClaims, kid string) (path string, cacheKey stri
 		err = fmt.Errorf("bearer: path var %q is missing", {{printf "%q" $name}})
 		return
 	}
-	p{{$i}} = url.PathEscape(p{{$i}})
+	if err = validatePathSegment(p{{$i}}, {{printf "%q" $name}}); err != nil {
+		return
+	}
 {{- end}}
 {{- end}}
 	path = {{range $i, $seg := .JWKSSegments}}{{if $i}} + "/" + {{else}}"/" + {{end}}{{if $seg.Param}}p{{$seg.Index}}{{else}}{{printf "%q" $seg.Literal}}{{end}}{{end}}

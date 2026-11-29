@@ -263,11 +263,11 @@ func TestRenderExchange_StreamResponseOnlyForClientMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := string(content)
-	if strings.Contains(source, "type responseLiveSubscribe ") {
-		t.Fatalf("server-stream response must not be generated:\n%s", source)
+	if !strings.Contains(source, "type responseLiveSubscribe struct") {
+		t.Fatalf("server-stream response must be generated for ack:\n%s", source)
 	}
 	if strings.Contains(source, "type responseLiveChat ") {
-		t.Fatalf("bidi-stream response must not be generated:\n%s", source)
+		t.Fatalf("bidi-stream without non-chan results must not generate response:\n%s", source)
 	}
 	if !strings.Contains(source, "type responseLiveIngest struct") {
 		t.Fatalf("client-stream response must be generated for final Unmarshal:\n%s", source)
@@ -333,12 +333,11 @@ func TestRenderHTTP_MultipartResponseBuffersIndependentParts(t *testing.T) {
 	}
 	source := mustRead(t, filepath.Join(dir, "files-client.go"))
 	for _, fragment := range []string{
-		"type bufferedPartReader struct",
-		"parts := map[string]*bytes.Buffer",
-		"for {",
+		"type sharedMultipartCloser struct",
+		"pipes := map[string]*io.PipeWriter",
 		"mr.NextPart()",
-		"bytes.NewReader(parts[\"first\"].Bytes())",
-		"r.once.Do",
+		"io.Copy(pipeWriter, part)",
+		"CloseWithError(pumpErr)",
 		"s.once.Do",
 	} {
 		if !strings.Contains(source, fragment) {

@@ -10,32 +10,27 @@ import (
 	"sync"
 )
 
-// Emitter отправляет JSON-RPC сообщения в рамках одного request response.
 type Emitter interface {
 	Notify(msg Message) (err error)
 	Result(msg Message) (err error)
 	Close() (err error)
 }
 
-// JSONEmitter — одиночный JSON response (без SSE).
 type JSONEmitter struct {
 	writer http.ResponseWriter
 	once   sync.Once
 }
 
-// NewJSONEmitter создаёт emitter для application/json.
 func NewJSONEmitter(writer http.ResponseWriter) (emitter *JSONEmitter) {
 
 	return &JSONEmitter{writer: writer}
 }
 
-// Notify игнорируется для JSON mode (progress требует SSE).
 func (e *JSONEmitter) Notify(_ Message) (err error) {
 
 	return nil
 }
 
-// Result пишет один JSON object.
 func (e *JSONEmitter) Result(msg Message) (err error) {
 
 	var writeErr error
@@ -55,21 +50,17 @@ func (e *JSONEmitter) Result(msg Message) (err error) {
 	return writeErr
 }
 
-// Close no-op.
 func (e *JSONEmitter) Close() (err error) {
 
 	return nil
 }
 
-// discardEmitter глушит исходящие сообщения: нотификации по спеке не получают
-// ответа, поэтому транспорт отдаёт диспетчеру пустой emitter.
 type discardEmitter struct{}
 
 func (discardEmitter) Notify(Message) (err error) { return nil }
 func (discardEmitter) Result(Message) (err error) { return nil }
 func (discardEmitter) Close() (err error)         { return nil }
 
-// SSEEmitter — text/event-stream response.
 type SSEEmitter struct {
 	writer  http.ResponseWriter
 	flusher http.Flusher
@@ -77,7 +68,6 @@ type SSEEmitter struct {
 	closed  bool
 }
 
-// NewSSEEmitter создаёт SSE emitter.
 func NewSSEEmitter(writer http.ResponseWriter) (emitter *SSEEmitter, err error) {
 
 	flusher, ok := writer.(http.Flusher)
@@ -95,13 +85,11 @@ func NewSSEEmitter(writer http.ResponseWriter) (emitter *SSEEmitter, err error) 
 	return
 }
 
-// Notify пишет data: event.
 func (e *SSEEmitter) Notify(msg Message) (err error) {
 
 	return e.write(msg)
 }
 
-// Result пишет финальный response и закрывает логически.
 func (e *SSEEmitter) Result(msg Message) (err error) {
 
 	if err = e.write(msg); err != nil {
@@ -110,7 +98,6 @@ func (e *SSEEmitter) Result(msg Message) (err error) {
 	return e.Close()
 }
 
-// Close помечает stream закрытым.
 func (e *SSEEmitter) Close() (err error) {
 
 	e.mu.Lock()
@@ -119,7 +106,6 @@ func (e *SSEEmitter) Close() (err error) {
 	return nil
 }
 
-// Heartbeat пишет SSE comment.
 func (e *SSEEmitter) Heartbeat() (err error) {
 
 	e.mu.Lock()
@@ -177,19 +163,16 @@ func (p progressEmitter) Progress(progress float64, total *float64, message stri
 	return p.emitter.Notify(msg)
 }
 
-// AttachProgress возвращает ProgressSink поверх Emitter; без token — no-op.
 func AttachProgress(emitter Emitter, token any) (sink ProgressSink) {
 
 	return progressEmitter{emitter: emitter, token: token}
 }
 
-// WantSSE — клиент просит event-stream.
 func WantSSE(accept string) (ok bool) {
 
 	return containsToken(accept, "text/event-stream")
 }
 
-// PreferSSE — SSE, если event-stream раньше application/json или json отсутствует.
 func PreferSSE(accept string) (ok bool) {
 
 	if !WantSSE(accept) {
@@ -264,7 +247,6 @@ func hasPrefixToken(part string, token string) (ok bool) {
 	return part[len(token)] == ';'
 }
 
-// MustMarshal — helper для тестов/каталога.
 func MustMarshal(value any) (raw json.RawMessage) {
 
 	raw, err := json.Marshal(value)

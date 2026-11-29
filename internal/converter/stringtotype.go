@@ -138,6 +138,16 @@ func buildStringToTypeSlice(cfg StringToTypeConfig) (st *Statement) {
 	elementCfg.From = Id("elemStr")
 	elementCfg.AddTo = nil
 	elementCfg.ValVarName = ""
+	// Элемент парсится строго: ошибка одного элемента — ошибка всего
+	// преобразования, а не тихий ноль в слайсе (C-6).
+	elementCfg.OptionalAssign = false
+	if len(elementCfg.ErrBody) == 0 {
+		cfg.AddImport(pkgFmt, "fmt")
+		elementCfg.ErrBody = []Code{
+			Err().Op("=").Qual(pkgFmt, "Errorf").Call(Lit("invalid element %q: %w"), Id("elemStr"), Err()),
+			Return(),
+		}
+	}
 	return BlockFunc(func(bg *Group) {
 		bg.Id("parts").Op(":=").Qual(pkgStrings, "Split").Call(cfg.From, Lit(","))
 		bg.Id("result").Op(":=").Make(Index().Add(elementTypeCode), Lit(0), Len(Id("parts")))
@@ -145,6 +155,7 @@ func buildStringToTypeSlice(cfg StringToTypeConfig) (st *Statement) {
 			ig.Id("elemStr").Op("=").Qual(pkgStrings, "TrimSpace").Call(Id("elemStr"))
 			ig.If(Id("elemStr").Op("==").Lit("")).Block(Continue())
 			ig.Var().Id("elem").Add(elementTypeCode)
+			// Ошибка элемента завершает разбор (ErrBody возвращает), append — безусловный.
 			ig.Add(BuildStringToType(elementCfg))
 			ig.Id("result").Op("=").Append(Id("result"), Id("elem"))
 		})

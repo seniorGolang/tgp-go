@@ -152,15 +152,11 @@ func (r *ClientRenderer) renderExchangeRequestType(contract *model.Contract, met
 
 	filteredDocs := r.filterDocsComments(method.Docs)
 	if len(filteredDocs) > 0 {
-		stmt.Comment(fmt.Sprintf("Request type for %s.%s", contract.Name, method.Name))
 		stmt.Comment(strings.Join(filteredDocs, "\n"))
-	} else {
-		stmt.Comment(fmt.Sprintf("Request type for %s.%s", contract.Name, method.Name))
 	}
 
 	args := r.argsForExchangeRequest(contract, method)
 	if len(args) == 0 {
-		stmt.Comment("Formal exchange type, please do not delete.")
 		stmt.Export().TypeAlias(requestName)
 		stmt.ID("Record").Generic(typeString, "never")
 		stmt.Semicolon()
@@ -192,10 +188,7 @@ func (r *ClientRenderer) renderExchangeResponseType(contract *model.Contract, me
 
 	filteredDocs := r.filterDocsComments(method.Docs)
 	if len(filteredDocs) > 0 {
-		stmt.Comment(fmt.Sprintf("Response type for %s.%s", contract.Name, method.Name))
 		stmt.Comment(strings.Join(filteredDocs, "\n"))
-	} else {
-		stmt.Comment(fmt.Sprintf("Response type for %s.%s", contract.Name, method.Name))
 	}
 
 	results := r.resultsWithoutError(method)
@@ -204,7 +197,6 @@ func (r *ClientRenderer) renderExchangeResponseType(contract *model.Contract, me
 	}
 	switch len(results) {
 	case 0:
-		stmt.Comment("Formal exchange type, please do not delete.")
 		stmt.Export().TypeAlias(responseName)
 		stmt.Void()
 		stmt.Semicolon()
@@ -350,7 +342,6 @@ func (r *ClientRenderer) renderTypeDef(def typeDefTS) *tsg.Statement {
 			stmt.Add(tsg.NewStatement().Const(def.name).Op("=").Lit(def.value).Semicolon().Export())
 		}
 	case kindStruct:
-		stmt.Comment("Тип " + def.name)
 		stmt.Interface(def.name, func(grp *tsg.Group) {
 			for name, property := range common.SortedPairs(def.properties) {
 				typeStr := castTypeTS(property.def())

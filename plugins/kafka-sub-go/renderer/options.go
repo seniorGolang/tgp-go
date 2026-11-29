@@ -47,7 +47,6 @@ func (r *Renderer) renderOptions() (err error) {
 			group.Id("tracerProvider").Qual("go.opentelemetry.io/otel/trace", "TracerProvider")
 		}
 	})
-	file.Line().Comment("Option настраивает подписчик Kafka.")
 	file.Type().Id("Option").Func().Params(Id("setup").Op("*").Id("setup"))
 
 	r.writeOptions(file, hasMetrics, hasTrace)
@@ -56,25 +55,15 @@ func (r *Renderer) renderOptions() (err error) {
 
 func (r *Renderer) writeOptions(file GoFile, hasMetrics bool, hasTrace bool) {
 
-	file.Line().Comment("Brokers задаёт адреса брокеров Kafka (host:port). Хотя бы один обязателен.")
 	r.writeOption(file, "Brokers", Id("brokers").Op("...").String(), Id("setup").Dot("brokers").Op("=").Append(Id("setup").Dot("brokers"), Id("brokers").Op("...")))
-	file.Line().Comment("Group задаёт consumer group. Обязателен для подписчика.")
 	r.writeOption(file, "Group", Id("id").String(), Id("setup").Dot("group").Op("=").Id("id"))
-	file.Line().Comment("MaxPollRecords — максимум записей за один PollRecords.")
 	r.writeOption(file, "MaxPollRecords", Id("n").Int(), Id("setup").Dot("maxPollRecords").Op("=").Id("n"))
-	file.Line().Comment("FetchMinBytes — минимальный объём данных перед fetch.")
 	r.writeOption(file, "FetchMinBytes", Id("n").Int32(), Id("setup").Dot("fetchMinBytes").Op("=").Id("n"))
-	file.Line().Comment("FetchMaxWait — максимум ожидания брокера при fetch.")
 	r.writeOption(file, "FetchMaxWait", Id("duration").Qual("time", "Duration"), Id("setup").Dot("fetchMaxWait").Op("=").Id("duration"))
-	file.Line().Comment("ResetOffset задаёт позицию чтения без committed offset.")
 	r.writeOption(file, "ResetOffset", Id("position").Id("ResetPosition"), Id("setup").Dot("resetPosition").Op("=").Id("position"))
-	file.Line().Comment("CommitAfterBatch выключает автокоммит и коммитит offset после успешного handler (at-least-once, default).")
 	r.writeOption(file, "CommitAfterBatch", Null(), Id("setup").Dot("commitAfter").Op("=").True(), Id("setup").Dot("commitAfterSet").Op("=").True())
-	file.Line().Comment("CommitAuto включает автокоммит franz-go во время handler (at-most-once: offset может уйти до успеха handler). Для обычных handlers не использовать — берите CommitAfterBatch.")
 	r.writeOption(file, "CommitAuto", Null(), Id("setup").Dot("commitAuto").Op("=").True(), Id("setup").Dot("commitAutoSet").Op("=").True())
-	file.Line().Comment("ShutdownTimeout — лимит ожидания завершения Run в Close. По умолчанию 30s.")
 	r.writeOption(file, "ShutdownTimeout", Id("duration").Qual("time", "Duration"), Id("setup").Dot("shutdownTimeout").Op("=").Id("duration"))
-	file.Line().Comment("Codec регистрирует или переопределяет кодек тела.")
 	file.Func().Id("Codec").Params(Id("name").String(), Id("c").Id("codec")).Id("Option").Block(
 		Return(Func().Params(Id("setup").Op("*").Id("setup")).Block(
 			If(Id("name").Op("==").Lit("")).Block(
@@ -88,7 +77,6 @@ func (r *Renderer) writeOptions(file GoFile, hasMetrics bool, hasTrace bool) {
 			Id("setup").Dot("codecs").Index(Id("name")).Op("=").Id("c"),
 		)),
 	)
-	file.Line().Comment("TLS включает TLS к брокерам Kafka.")
 	file.Func().Id("TLS").Params(Id("config").Op("*").Qual("crypto/tls", "Config")).Id("Option").Block(
 		Return(Func().Params(Id("setup").Op("*").Id("setup")).Block(
 			If(Id("config").Op("==").Nil()).Block(
@@ -98,7 +86,6 @@ func (r *Renderer) writeOptions(file GoFile, hasMetrics bool, hasTrace bool) {
 			Id("setup").Dot("tlsConfig").Op("=").Id("config"),
 		)),
 	)
-	file.Line().Comment("Auth задаёт учётные данные SASL. Используется вместе с SASL.")
 	file.Func().Id("Auth").Params(Id("user").String(), Id("password").String()).Id("Option").Block(
 		Return(Func().Params(Id("setup").Op("*").Id("setup")).Block(
 			If(Id("user").Op("==").Lit("")).Block(
@@ -113,7 +100,6 @@ func (r *Renderer) writeOptions(file GoFile, hasMetrics bool, hasTrace bool) {
 			Id("setup").Dot("authPassword").Op("=").Id("password"),
 		)),
 	)
-	file.Line().Comment("SASL задаёт механизм аутентификации: PLAIN, SCRAM-SHA-256 или SCRAM-SHA-512.")
 	file.Func().Id("SASL").Params(Id("mechanism").String()).Id("Option").Block(
 		Return(Func().Params(Id("setup").Op("*").Id("setup")).Block(
 			Id("name").Op(":=").Qual("strings", "ToUpper").Call(Qual("strings", "TrimSpace").Call(Id("mechanism"))),
@@ -127,10 +113,8 @@ func (r *Renderer) writeOptions(file GoFile, hasMetrics bool, hasTrace bool) {
 			),
 		)),
 	)
-	file.Line().Comment("ClientOpt расширяет настройку franz-go. Не для TLS/SASL/Auth.")
 	r.writeOption(file, "ClientOpt", Id("option").Qual("github.com/twmb/franz-go/pkg/kgo", "Opt"), Id("setup").Dot("clientOptions").Op("=").Append(Id("setup").Dot("clientOptions"), Id("option")))
 	if hasMetrics {
-		file.Line().Comment("Metrics включает Prometheus-метрики.")
 		r.writeOption(file, "Metrics", Id("registerer").Qual("github.com/prometheus/client_golang/prometheus", "Registerer"),
 			If(Id("registerer").Op("==").Nil()).Block(
 				Id("setup").Dot("err").Op("=").Qual("fmt", "Errorf").Call(Lit("kafka metrics registerer is nil")),
@@ -138,11 +122,9 @@ func (r *Renderer) writeOptions(file GoFile, hasMetrics bool, hasTrace bool) {
 			),
 			Id("setup").Dot("metrics").Op("=").Id("registerer"),
 		)
-		file.Line().Comment("LagInterval задаёт период обновления лага чтения.")
 		r.writeOption(file, "LagInterval", Id("duration").Qual("time", "Duration"), Id("setup").Dot("lagInterval").Op("=").Id("duration"))
 	}
 	if hasTrace {
-		file.Line().Comment("Trace включает OpenTelemetry spans на обработчик чтения.")
 		r.writeOption(file, "Trace", Id("provider").Qual("go.opentelemetry.io/otel/trace", "TracerProvider"),
 			If(Id("provider").Op("==").Nil()).Block(
 				Id("setup").Dot("err").Op("=").Qual("fmt", "Errorf").Call(Lit("kafka tracer provider is nil")),

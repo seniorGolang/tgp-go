@@ -12,6 +12,7 @@ func (r *ClientRenderer) RenderVersion() (err error) {
 	outDir := r.outDir
 	srcFile := NewSrcFile(filepath.Base(outDir))
 	srcFile.Const().Id("VersionASTg").Op("=").Lit(r.project.Version)
+	srcFile.Line().Const().Id("maxErrorBodySize").Op("=").Lit(1 << 20)
 
 	return srcFile.Save(path.Join(outDir, "version.go"))
 }

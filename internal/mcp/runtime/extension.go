@@ -6,7 +6,6 @@ import (
 	"context"
 )
 
-// ClientHasExtension проверяет, объявил ли клиент extension в capabilities.
 func ClientHasExtension(meta RequestMeta, extensionID string) (ok bool) {
 
 	if meta.ClientCapabilities.Extensions == nil {
@@ -16,7 +15,6 @@ func ClientHasExtension(meta RequestMeta, extensionID string) (ok bool) {
 	return ok
 }
 
-// MissingExtension — клиент не объявил нужный extension.
 func MissingExtension(extensionID string) (err *ProtocolError) {
 
 	return MissingCapability(map[string]any{
@@ -26,7 +24,6 @@ func MissingExtension(extensionID string) (err *ProtocolError) {
 	})
 }
 
-// setExtension пишет capabilities.extensions[id] = settings.
 func (s *Engine) setExtension(extensionID string, settings map[string]any) {
 
 	if s.Capabilities.Extensions == nil {
@@ -38,7 +35,6 @@ func (s *Engine) setExtension(extensionID string, settings map[string]any) {
 	s.Capabilities.Extensions[extensionID] = settings
 }
 
-// ensureResourcesCapability гарантирует наличие resources capability.
 func (s *Engine) ensureResourcesCapability() {
 
 	if s.Capabilities.Resources == nil {
@@ -46,7 +42,6 @@ func (s *Engine) ensureResourcesCapability() {
 	}
 }
 
-// registerMethod регистрирует JSON-RPC method (внутренний hook для Enable*).
 func (s *Engine) registerMethod(method string, handler func(context.Context, Message, RequestMeta, Emitter) error) {
 
 	if s.methods == nil {

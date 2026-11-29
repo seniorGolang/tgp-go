@@ -190,6 +190,10 @@ func (r *ClientRenderer) RenderReadmeTS(docOpts DocOptions) (err error) {
 		md.PlainText(fmt.Sprintf("- [Batch запросы (JSON-RPC)](#%s)", generateAnchor("Batch запросы (JSON-RPC)")))
 		md.LF()
 	}
+	if r.projectHasCookieHeaders() {
+		md.PlainText(fmt.Sprintf("- [Cookie в браузере](#%s)", generateAnchor("Cookie в браузере")))
+		md.LF()
+	}
 	md.PlainText(fmt.Sprintf("- [Обработка ошибок](#%s)", generateAnchor("Обработка ошибок")))
 	md.LF()
 	md.HorizontalRule()
@@ -567,6 +571,12 @@ func (r *ClientRenderer) renderClientDescriptionTS(md *markdown.Markdown) {
 	md.LF()
 	md.PlainText("Функция заголовков может быть синхронной или асинхронной (возвращать Promise). При каждом запросе функция будет вызвана, что позволяет использовать актуальные токены авторизации.")
 	md.LF()
+	if r.projectHasCookieHeaders() {
+		md.PlainText(markdown.Bold("Cookie в браузере:"))
+		md.LF()
+		md.PlainText("Заголовок Cookie — forbidden header для fetch: браузер молча отбрасывает headers.set(\"Cookie\", …). В браузере креды explicit-cookie методов передаются предварительным document.cookie; заголовок работает только в Node и других небраузерных средах.")
+		md.LF()
+	}
 	md.HorizontalRule()
 }
 
@@ -1745,4 +1755,18 @@ func (r *ClientRenderer) getTypeLinkFromStructFieldTS(field *model.StructField, 
 	default:
 		return r.getTypeLinkTS(field.TypeID, pkgPath)
 	}
+}
+
+// projectHasCookieHeaders — есть ли в проекте explicit-cookie методы: для них
+// в readme документируется браузерное ограничение forbidden-header Cookie.
+func (r *ClientRenderer) projectHasCookieHeaders() (has bool) {
+
+	for _, contract := range r.project.Contracts {
+		for _, method := range contract.Methods {
+			if len(model.HTTPCookieArgMapForRequest(r.project, contract, method)) > 0 {
+				return true
+			}
+		}
+	}
+	return false
 }

@@ -5,6 +5,8 @@ package renderer
 import (
 	"bytes"
 	"embed"
+	"fmt"
+	goformat "go/format"
 	"io/fs"
 	"os"
 	"path"
@@ -113,7 +115,12 @@ func (r *baseRenderer) pkgRenderTo(pkg string, dst string, data *pkgTemplateData
 			return
 		}
 		outName := strings.TrimSuffix(filepath.Base(name), ".tmpl")
-		if err = os.WriteFile(path.Join(dst, pkg, outName), buf.Bytes(), 0o600); err != nil {
+		// gofmt-гейт: рантайм-пакеты уходят в проект отформатированными.
+		var formatted []byte
+		if formatted, err = goformat.Source(buf.Bytes()); err != nil {
+			return fmt.Errorf("gofmt %s: %w", outName, err)
+		}
+		if err = os.WriteFile(path.Join(dst, pkg, outName), formatted, 0o600); err != nil {
 			return
 		}
 	}

@@ -53,12 +53,11 @@ func (r *Renderer) renderOptions() (err error) {
 		})),
 	)
 	source.Line()
-	r.addOption(source, "Brokers", "задаёт адреса брокеров Kafka (host:port). Хотя бы один обязателен.", jen.Id("brokers").Op("...").String(), jen.Id("setup").Dot("brokers").Op("=").Append(jen.Id("setup").Dot("brokers"), jen.Id("brokers").Op("...")))
-	r.addOption(source, "BatchMaxLinger", "задаёт максимальное время накопления записей перед отправкой.", jen.Id("duration").Qual("time", "Duration"), jen.Id("setup").Dot("batchMaxLinger").Op("=").Id("duration"))
-	r.addOption(source, "BatchMaxBytes", "задаёт максимальный размер пакета на partition.", jen.Id("bytes").Int32(), jen.Id("setup").Dot("batchMaxBytes").Op("=").Id("bytes"))
-	r.addOption(source, "MaxBufferedRecords", "задаёт максимум записей в буфере клиента.", jen.Id("records").Int(), jen.Id("setup").Dot("maxBufferedRecords").Op("=").Id("records"))
-	r.addOption(source, "ShutdownTimeout", "задаёт общий лимит ожидания незавершённых публикаций и сброса буферов при Close. По умолчанию 30s.", jen.Id("duration").Qual("time", "Duration"), jen.Id("setup").Dot("shutdownTimeout").Op("=").Id("duration"))
-	source.Comment("Compression задаёт алгоритмы сжатия пакетов Kafka.")
+	r.addOption(source, "Brokers", jen.Id("brokers").Op("...").String(), jen.Id("setup").Dot("brokers").Op("=").Append(jen.Id("setup").Dot("brokers"), jen.Id("brokers").Op("...")))
+	r.addOption(source, "BatchMaxLinger", jen.Id("duration").Qual("time", "Duration"), jen.Id("setup").Dot("batchMaxLinger").Op("=").Id("duration"))
+	r.addOption(source, "BatchMaxBytes", jen.Id("bytes").Int32(), jen.Id("setup").Dot("batchMaxBytes").Op("=").Id("bytes"))
+	r.addOption(source, "MaxBufferedRecords", jen.Id("records").Int(), jen.Id("setup").Dot("maxBufferedRecords").Op("=").Id("records"))
+	r.addOption(source, "ShutdownTimeout", jen.Id("duration").Qual("time", "Duration"), jen.Id("setup").Dot("shutdownTimeout").Op("=").Id("duration"))
 	source.Func().Id("Compression").Params(jen.Id("codecs").Op("...").Qual(kgoPath, "CompressionCodec")).Params(jen.Id("option").Id("Option")).Block(
 		jen.Return(jen.Func().Params(jen.Id("setup").Op("*").Id("setup")).Params(jen.Id("err").Error()).Block(
 			jen.If(jen.Len(jen.Id("codecs")).Op("==").Lit(0)).Block(jen.Return(jen.Qual("errors", "New").Call(jen.Lit("kafka publisher compression requires at least one codec")))),
@@ -67,7 +66,6 @@ func (r *Renderer) renderOptions() (err error) {
 		)),
 	)
 	source.Line()
-	source.Comment("Codec регистрирует или переопределяет кодек тела по имени.")
 	source.Func().Id("Codec").Params(jen.Id("name").String(), jen.Id("value").Id("codec")).Params(jen.Id("option").Id("Option")).Block(
 		jen.Return(jen.Func().Params(jen.Id("setup").Op("*").Id("setup")).Params(jen.Id("err").Error()).Block(
 			jen.If(jen.Id("name").Op("==").Lit("")).Block(jen.Return(jen.Qual("errors", "New").Call(jen.Lit("kafka codec name is required")))),
@@ -76,7 +74,6 @@ func (r *Renderer) renderOptions() (err error) {
 		)),
 	)
 	source.Line()
-	source.Comment("TLS включает TLS к брокерам Kafka.")
 	source.Func().Id("TLS").Params(jen.Id("config").Op("*").Qual("crypto/tls", "Config")).Params(jen.Id("option").Id("Option")).Block(
 		jen.Return(jen.Func().Params(jen.Id("setup").Op("*").Id("setup")).Params(jen.Id("err").Error()).Block(
 			jen.If(jen.Id("config").Op("==").Nil()).Block(jen.Return(jen.Qual("errors", "New").Call(jen.Lit("kafka TLS config is nil")))),
@@ -85,7 +82,6 @@ func (r *Renderer) renderOptions() (err error) {
 		)),
 	)
 	source.Line()
-	source.Comment("Auth задаёт учётные данные SASL. Используется вместе с SASL.")
 	source.Func().Id("Auth").Params(jen.Id("user").String(), jen.Id("password").String()).Params(jen.Id("option").Id("Option")).Block(
 		jen.Return(jen.Func().Params(jen.Id("setup").Op("*").Id("setup")).Params(jen.Id("err").Error()).Block(
 			jen.If(jen.Id("user").Op("==").Lit("")).Block(jen.Return(jen.Qual("errors", "New").Call(jen.Lit("kafka Auth user is required")))),
@@ -96,7 +92,6 @@ func (r *Renderer) renderOptions() (err error) {
 		)),
 	)
 	source.Line()
-	source.Comment("SASL задаёт механизм аутентификации: PLAIN, SCRAM-SHA-256 или SCRAM-SHA-512.")
 	source.Func().Id("SASL").Params(jen.Id("mechanism").String()).Params(jen.Id("option").Id("Option")).Block(
 		jen.Return(jen.Func().Params(jen.Id("setup").Op("*").Id("setup")).Params(jen.Id("err").Error()).Block(
 			jen.Id("name").Op(":=").Qual("strings", "ToUpper").Call(jen.Qual("strings", "TrimSpace").Call(jen.Id("mechanism"))),
@@ -112,12 +107,12 @@ func (r *Renderer) renderOptions() (err error) {
 		)),
 	)
 	source.Line()
-	r.addOption(source, "ClientOpt", "передаёт дополнительную franz-go опцию всем клиентам отправки. Не для TLS/SASL/Auth.", jen.Id("clientOption").Qual(kgoPath, "Opt"), jen.Id("setup").Dot("clientOptions").Op("=").Append(jen.Id("setup").Dot("clientOptions"), jen.Id("clientOption")))
+	r.addOption(source, "ClientOpt", jen.Id("clientOption").Qual(kgoPath, "Opt"), jen.Id("setup").Dot("clientOptions").Op("=").Append(jen.Id("setup").Dot("clientOptions"), jen.Id("clientOption")))
 	if r.hasAnnotation(model.TagMetrics) {
-		r.addRequiredOption(source, "Metrics", "включает сбор Prometheus-метрик в заданном реестре.", "registerer", jen.Id("registerer").Qual(prometheusPath, "Registerer"), "kafka metrics registerer is nil", jen.Id("setup").Dot("metrics").Op("=").Id("registerer"))
+		r.addRequiredOption(source, "Metrics", "registerer", jen.Id("registerer").Qual(prometheusPath, "Registerer"), "kafka metrics registerer is nil", jen.Id("setup").Dot("metrics").Op("=").Id("registerer"))
 	}
 	if r.hasAnnotation(model.TagTrace) {
-		r.addRequiredOption(source, "Trace", "включает OpenTelemetry-трейсинг операций публикации.", "provider", jen.Id("provider").Qual(tracePath, "TracerProvider"), "kafka tracer provider is nil", jen.Id("setup").Dot("tracer").Op("=").Id("provider").Dot("Tracer").Call(jen.Lit("tgp.kafka.publisher")))
+		r.addRequiredOption(source, "Trace", "provider", jen.Id("provider").Qual(tracePath, "TracerProvider"), "kafka tracer provider is nil", jen.Id("setup").Dot("tracer").Op("=").Id("provider").Dot("Tracer").Call(jen.Lit("tgp.kafka.publisher")))
 	}
 	source.Func().Id("validateSecurity").Params(jen.Id("setup").Id("setup")).Params(jen.Id("err").Error()).Block(
 		jen.Id("hasAuth").Op(":=").Id("setup").Dot("authUser").Op("!=").Lit("").Op("||").Id("setup").Dot("authPassword").Op("!=").Lit(""),
@@ -131,18 +126,16 @@ func (r *Renderer) renderOptions() (err error) {
 	return source.Save(filepath.Join(r.outDir, "options.go"))
 }
 
-func (r *Renderer) addOption(source *GoFile, name string, comment string, parameter jen.Code, assignment jen.Code) {
+func (r *Renderer) addOption(source *GoFile, name string, parameter jen.Code, assignment jen.Code) {
 
-	source.Comment(name + " " + comment)
 	source.Func().Id(name).Params(parameter).Params(jen.Id("option").Id("Option")).Block(
 		jen.Return(jen.Func().Params(jen.Id("setup").Op("*").Id("setup")).Params(jen.Id("err").Error()).Block(assignment, jen.Return(jen.Nil()))),
 	)
 	source.Line()
 }
 
-func (r *Renderer) addRequiredOption(source *GoFile, name string, comment string, parameterName string, parameter jen.Code, errorText string, assignment jen.Code) {
+func (r *Renderer) addRequiredOption(source *GoFile, name string, parameterName string, parameter jen.Code, errorText string, assignment jen.Code) {
 
-	source.Comment(name + " " + comment)
 	source.Func().Id(name).Params(parameter).Params(jen.Id("option").Id("Option")).Block(
 		jen.Return(jen.Func().Params(jen.Id("setup").Op("*").Id("setup")).Params(jen.Id("err").Error()).Block(
 			jen.If(jen.Id(parameterName).Op("==").Nil()).Block(jen.Return(jen.Qual("errors", "New").Call(jen.Lit(errorText)))),

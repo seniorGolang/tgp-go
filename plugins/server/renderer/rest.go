@@ -84,9 +84,6 @@ func (r *contractRenderer) RenderREST() (err error) {
 		if !r.methodIsHTTP(method) {
 			continue
 		}
-		if !r.methodUsesRouteOverride(method) {
-			srcFile.Add(r.httpMethodFunc(typeGen, method))
-		}
 		if handlerValue := model.GetAnnotationValue(r.project, r.contract, method, nil, TagHandler, ""); handlerValue != "" && strings.Contains(handlerValue, ":") {
 			continue
 		}
@@ -95,42 +92,6 @@ func (r *contractRenderer) RenderREST() (err error) {
 
 	err = srcFile.Save(path.Join(r.outDir, strings.ToLower(r.contract.Name)+"-rest.go"))
 	return
-}
-
-func (r *contractRenderer) httpMethodFunc(_typeGen *types.Generator, method *model.Method) (c Code) {
-
-	return Func().Params(Id("http").Op("*").Id("http"+r.contract.Name)).
-		Id(toLowerCamel(method.Name)).
-		Params(
-			Id(VarNameCtx).Qual(PackageContext, "Context"),
-			Id("request").Id(requestStructName(r.contract.Name, method.Name)),
-		).
-		Params(Id("response").Id(responseStructName(r.contract.Name, method.Name)), Err().Error()).
-		BlockFunc(func(bg *Group) {
-			bg.Line()
-			bg.Id(VarNameCtx).Op("=").Id("withMethodLogger").Call(Id(VarNameCtx), Lit(toLowerCamel(r.contract.Name)), Lit(toLowerCamel(method.Name)))
-			bg.Line()
-			bg.If(ListFunc(func(lg *Group) {
-				for _, target := range r.responseAssignmentTargets(method, "response") {
-					lg.Add(target)
-				}
-				lg.Err()
-			}).Op("=").Id("http").Dot("svc").Dot(method.Name).CallFunc(func(cg *Group) {
-				cg.Id(VarNameCtx)
-				for _, arg := range argsWithoutContext(method) {
-					argCode := Id("request").Dot(r.requestStructFieldName(method, arg))
-					if arg.IsEllipsis {
-						argCode.Op("...")
-					}
-					cg.Add(argCode)
-				}
-			}).Op(";").Err().Op("!=").Nil()).BlockFunc(func(ig *Group) {
-				ig.If(Id("http").Dot("errorHandler").Op("!=").Nil()).Block(
-					Err().Op("=").Id("http").Dot("errorHandler").Call(Err()),
-				)
-			})
-			bg.Return()
-		})
 }
 
 func (r *contractRenderer) httpServeMethodFunc(srcFile *GoFile, typeGen *types.Generator, method *model.Method, jsonPkg string) (c Code) {
@@ -143,14 +104,14 @@ func (r *contractRenderer) httpServeMethodFunc(srcFile *GoFile, typeGen *types.G
 		BlockFunc(func(bg *Group) {
 			bg.Line()
 			bg.Id("clientID").Op(":=").Qual(srvctxPkgPath, "GetClientID").Call(Id(VarNameFtx).Dot("Context").Call())
-			bg.If(List(Id("server"), Id("ok")).Op(":=").Id(VarNameFtx).Dot("Locals").Call(Lit("server")).Assert(Op("*").Id("Server")).Op(";").Id("ok").Op("&&").Id("server").Dot("metrics").Op("!=").Nil()).BlockFunc(func(mg *Group) {
-				mg.Defer().Func().Params().Block(
-					If(Err().Op("==").Nil()).Block(
-						Id("server").Dot("metrics").Dot("EntryRequestsTotal").Dot("WithLabelValues").Call(Lit("rest"), Lit("ok"), Id("clientID")).Dot("Inc").Call(),
-					),
-				).Call()
-			})
-			bg.Var().Id("request").Id(requestStructName(r.contract.Name, method.Name))
+			bg.If(Id("done").Op(":=").Id("observeEntry").Call(Id(VarNameFtx), Id("clientID"), Lit("rest")).Op(";").Id("done").Op("!=").Nil()).Block(
+				Defer().Id("done").Call(Op("&").Err()),
+			)
+			// request живёт только пока его кто-то читает: svc-аргументы,
+			// декодирование тела или биндинг заголовков/query/params.
+			if len(argsWithoutContext(method)) > 0 {
+				bg.Var().Id("request").Id(requestStructName(r.contract.Name, method.Name))
+			}
 			if successCodeStr := model.GetAnnotationValue(r.project, r.contract, method, nil, model.TagHTTPSuccess, ""); successCodeStr != "" {
 				if successCode, err := strconv.Atoi(successCodeStr); err == nil && successCode != 0 {
 					bg.Id(VarNameFtx).Dot("Response").Call().Dot("SetStatusCode").Call(Lit(successCode))
@@ -163,47 +124,17 @@ func (r *contractRenderer) httpServeMethodFunc(srcFile *GoFile, typeGen *types.G
 			} else if bodyStreamArg == nil && model.HTTPNeedsRequestBodyDecode(r.project, r.contract, method) {
 				reqKind := content.Kind(model.GetAnnotationValue(r.project, r.contract, method, nil, model.TagRequestContentType, "application/json"))
 				r.httpServeRequestBodyDecode(bg, jsonPkg, method, reqKind)
-				bg.Add(r.httpArgHeadersBodyMode(srcFile, typeGen, method, func(_arg, _header string) []Code {
-					return []Code{
-						Id(VarNameFtx).Dot("Status").Call(Qual(PackageFiber, "StatusBadRequest")),
-						Return().Id("sendResponse").Call(Id(VarNameFtx), Lit("http header could not be decoded: ").Op("+").Err().Dot("Error").Call()),
-					}
-				}))
-				bg.Add(r.httpCookiesBodyMode(srcFile, typeGen, method, func(_arg, _header string) []Code {
-					return []Code{
-						Id(VarNameFtx).Dot("Status").Call(Qual(PackageFiber, "StatusBadRequest")),
-						Return().Id("sendResponse").Call(Id(VarNameFtx), Lit("http header could not be decoded: ").Op("+").Err().Dot("Error").Call()),
-					}
-				}))
+				bg.Add(r.httpArgHeadersBodyMode(srcFile, typeGen, method, r.sendBadRequestOnDecodeError()))
+				bg.Add(r.httpCookiesBodyMode(srcFile, typeGen, method, r.sendBadRequestOnDecodeError()))
 			}
 			if !requestMultipart && bodyStreamArg != nil {
 				bg.Add(r.httpServePipeRequestContentTypeCheck(method))
 				bg.Id("request").Dot(r.requestStructFieldName(method, bodyStreamArg)).Op("=").Id("streamBodyReader").Call(Id(VarNameFtx))
 			}
-			bg.Add(r.urlArgs(srcFile, typeGen, method, func(_arg, _header string) []Code {
-				return []Code{
-					Id(VarNameFtx).Dot("Status").Call(Qual(PackageFiber, "StatusBadRequest")),
-					Return().Id("sendResponse").Call(Id(VarNameFtx), Lit("path arguments could not be decoded: ").Op("+").Err().Dot("Error").Call()),
-				}
-			}))
-			bg.Add(r.urlParams(srcFile, typeGen, method, func(_arg, _header string) []Code {
-				return []Code{
-					Id(VarNameFtx).Dot("Status").Call(Qual(PackageFiber, "StatusBadRequest")),
-					Return().Id("sendResponse").Call(Id(VarNameFtx), Lit("url arguments could not be decoded: ").Op("+").Err().Dot("Error").Call()),
-				}
-			}))
-			bg.Add(r.httpArgHeaders(srcFile, typeGen, method, func(_arg, _header string) []Code {
-				return []Code{
-					Id(VarNameFtx).Dot("Status").Call(Qual(PackageFiber, "StatusBadRequest")),
-					Return().Id("sendResponse").Call(Id(VarNameFtx), Lit("http header could not be decoded: ").Op("+").Err().Dot("Error").Call()),
-				}
-			}))
-			bg.Add(r.httpCookies(srcFile, typeGen, method, func(_arg, _header string) []Code {
-				return []Code{
-					Id(VarNameFtx).Dot("Status").Call(Qual(PackageFiber, "StatusBadRequest")),
-					Return().Id("sendResponse").Call(Id(VarNameFtx), Lit("http header could not be decoded: ").Op("+").Err().Dot("Error").Call()),
-				}
-			}))
+			bg.Add(r.urlArgs(srcFile, typeGen, method, r.sendBadRequestOnDecodeError()))
+			bg.Add(r.urlParams(srcFile, typeGen, method, r.sendBadRequestOnDecodeError()))
+			bg.Add(r.httpArgHeaders(srcFile, typeGen, method, r.sendBadRequestOnDecodeError()))
+			bg.Add(r.httpCookies(srcFile, typeGen, method, r.sendBadRequestOnDecodeError()))
 			if responseMethod := model.GetAnnotationValue(r.project, r.contract, method, nil, TagHTTPResponse, ""); responseMethod != "" {
 				args := argsWithoutContext(method)
 				callArgs := make([]Code, 0, len(args)+2)
@@ -215,7 +146,28 @@ func (r *contractRenderer) httpServeMethodFunc(srcFile *GoFile, typeGen *types.G
 			} else {
 				responseStreamResult := r.methodResponseBodyStreamResult(method)
 				bg.Var().Id("response").Id(responseStructName(r.contract.Name, method.Name))
-				bg.List(Id("response"), Err()).Op("=").Id("http").Dot(toLowerCamel(method.Name)).Call(Id(VarNameFtx).Dot("Context").Call(), Id("request"))
+				// Единый слой вызова: метод-логгер, svc через middleware-поле и
+				// errorHandler — без промежуточной обёртки над каждым методом.
+				bg.Id(VarNameCtx).Op(":=").Id("withMethodLogger").Call(Id(VarNameFtx).Dot("Context").Call(), Lit(toLowerCamel(r.contract.Name)), Lit(toLowerCamel(method.Name)))
+				bg.If(ListFunc(func(lg *Group) {
+					for _, target := range r.responseAssignmentTargets(method, "response") {
+						lg.Add(target)
+					}
+					lg.Err()
+				}).Op("=").Id("http").Dot("svc").Dot(toLowerCamel(method.Name)).CallFunc(func(cg *Group) {
+					cg.Id(VarNameCtx)
+					for _, arg := range argsWithoutContext(method) {
+						argCode := Id("request").Dot(r.requestStructFieldName(method, arg))
+						if arg.IsEllipsis {
+							argCode.Op("...")
+						}
+						cg.Add(argCode)
+					}
+				}).Op(";").Err().Op("!=").Nil()).BlockFunc(func(ig *Group) {
+					ig.If(Id("http").Dot("errorHandler").Op("!=").Nil()).Block(
+						Err().Op("=").Id("http").Dot("errorHandler").Call(Err()),
+					)
+				})
 				if r.methodResponseMultipart(method) {
 					bg.Add(r.httpServeMultipartResponseDefers(method))
 					bg.Line()
@@ -231,8 +183,7 @@ func (r *contractRenderer) httpServeMethodFunc(srcFile *GoFile, typeGen *types.G
 					var ex Statement
 					ex.Add(r.httpRetCookies(method))
 					ex.Add(r.httpRetHeaders(method))
-					bf.Var().Id("iResponse").Any().Op("=").Id("response")
-					bf.If(List(Id("redirect"), Id("ok")).Op(":=").Id("iResponse").Op(".").Call(Id("withRedirect")).Op(";").Id("ok")).Block(
+					bf.If(List(Id("redirect"), Id("ok")).Op(":=").Id("any").Call(Id("response")).Op(".").Call(Id("withRedirect")).Op(";").Id("ok")).Block(
 						Return().Id(VarNameFtx).Dot("Redirect").Call().Dot("To").Call(Id("redirect").Dot("RedirectTo").Call()),
 					)
 					if len(ex) > 0 {
@@ -248,7 +199,7 @@ func (r *contractRenderer) httpServeMethodFunc(srcFile *GoFile, typeGen *types.G
 						bf.List(Id("_"), Err()).Op("=").Qual("io", "Copy").Call(Id(VarNameFtx).Dot("Response").Call().Dot("BodyWriter").Call(), Id("response").Dot(r.responseStructFieldName(method, responseStreamResult)))
 						bf.Return()
 					case len(resultsWithoutError(method)) == 1 && model.IsAnnotationSet(r.project, r.contract, method, nil, model.TagHTTPEnableInlineSingle):
-						bf.Add(r.httpServeResponseEncode(method, content.Kind(model.GetAnnotationValue(r.project, r.contract, method, nil, model.TagResponseContentType, "application/json")), "response", true))
+						r.httpServeResponseEncode(bf, method, content.Kind(model.GetAnnotationValue(r.project, r.contract, method, nil, model.TagResponseContentType, "application/json")), "response", true)
 					default:
 						if len(r.resultNamesExcludeFromBody(method)) > 0 {
 							bodyFields := r.resultsForBody(method)
@@ -259,28 +210,13 @@ func (r *contractRenderer) httpServeMethodFunc(srcFile *GoFile, typeGen *types.G
 							})
 							bf.Id("responseBody").Op(":=").Id(responseBodyStructName(r.contract.Name, method.Name)).Values(bodyDict)
 							inlineBody := len(bodyFields) == 1 && model.IsAnnotationSet(r.project, r.contract, method, nil, model.TagHTTPEnableInlineSingle)
-							bf.Add(r.httpServeResponseEncode(method, content.Kind(model.GetAnnotationValue(r.project, r.contract, method, nil, model.TagResponseContentType, "application/json")), "responseBody", inlineBody))
+							r.httpServeResponseEncode(bf, method, content.Kind(model.GetAnnotationValue(r.project, r.contract, method, nil, model.TagResponseContentType, "application/json")), "responseBody", inlineBody)
 						} else {
-							bf.Add(r.httpServeResponseEncode(method, content.Kind(model.GetAnnotationValue(r.project, r.contract, method, nil, model.TagResponseContentType, "application/json")), "response", false))
+							r.httpServeResponseEncode(bf, method, content.Kind(model.GetAnnotationValue(r.project, r.contract, method, nil, model.TagResponseContentType, "application/json")), "response", false)
 						}
 					}
 				})
-				bg.Var().Id("statusCode").Int()
-				bg.If(List(Id("errCoder"), Id("ok")).Op(":=").Err().Op(".").Call(Id("withErrorCode")).Op(";").Id("ok")).Block(
-					Id("statusCode").Op("=").Id("errCoder").Dot("Code").Call(),
-					Id(VarNameFtx).Dot("Status").Call(Id("statusCode")),
-				).Else().Block(
-					Id("statusCode").Op("=").Qual(PackageFiber, "StatusInternalServerError"),
-					Id(VarNameFtx).Dot("Status").Call(Id("statusCode")),
-				)
-				bg.If(List(Id("server"), Id("ok")).Op(":=").Id(VarNameFtx).Dot("Locals").Call(Lit("server")).Assert(Op("*").Id("Server")).Op(";").Id("ok").Op("&&").Id("server").Dot("metrics").Op("!=").Nil()).Block(
-					Id("server").Dot("metrics").Dot("ErrorResponsesTotal").Dot("WithLabelValues").Call(
-						Lit("rest"),
-						Qual(PackageStrconv, "Itoa").Call(Id("statusCode")),
-						Id("clientID"),
-					).Dot("Inc").Call(),
-				)
-				bg.Return().Id("sendResponse").Call(Id(VarNameFtx), Err())
+				bg.Return().Id("restErrorResponse").Call(Id(VarNameFtx), Id("clientID"), Err())
 			}
 		})
 }
@@ -299,7 +235,6 @@ func (r *contractRenderer) httpServePipeRequestContentTypeCheck(method *model.Me
 			Op("||").
 			Id("gotMT").Op("!=").Lit(expectedMT),
 	).Block(
-		Id(VarNameFtx).Dot("Status").Call(Qual(PackageFiber, "StatusUnsupportedMediaType")),
-		Return().Id("sendResponse").Call(Id(VarNameFtx), Id("errBadRequestData").Call(Lit("unsupported request Content-Type"))),
+		Return().Id("sendUnsupportedMediaType").Call(Id(VarNameFtx), Id("clientID")),
 	)
 }

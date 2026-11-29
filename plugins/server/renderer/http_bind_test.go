@@ -447,3 +447,64 @@ func TestRenderREST_ResultHeaderSliceUsesCSVJoin(t *testing.T) {
 		t.Fatalf("must not Sprint whole slice for header:\n%s", source)
 	}
 }
+
+func TestRenderREST_ErrorTailFunnel(t *testing.T) {
+
+	project := &model.Project{
+		ModulePath: "example",
+		Types:      map[string]*model.Type{},
+		Contracts: []*model.Contract{
+			{
+				Name:    "Animals",
+				PkgPath: "example/contracts",
+				Annotations: tags.DocTags{
+					model.TagServerHTTP: "",
+					model.TagHTTPPrefix: "api/v1",
+				},
+				Methods: []*model.Method{
+					{
+						Name: "All",
+						Args: []*model.Variable{
+							{Name: "ctx", TypeID: "context:Context"},
+							{Name: "animalID", TypeID: "int64", IsSlice: true},
+						},
+						Results: []*model.Variable{
+							{Name: "err", TypeID: "error"},
+						},
+						Annotations: tags.DocTags{
+							model.TagHTTPMethod: "GET",
+							model.TagHTTPPath:   "/animals",
+							model.TagHTTPArg:    "animalID|animalId",
+						},
+					},
+				},
+			},
+		},
+	}
+	dir := filepath.Join(t.TempDir(), "transport")
+	renderer := NewContractRenderer(project, project.Contracts[0], dir)
+	if err := renderer.RenderREST(); err != nil {
+		t.Fatalf("RenderREST: %v", err)
+	}
+	content, err := os.ReadFile(filepath.Join(dir, "animals-rest.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := string(content)
+
+	if !strings.Contains(source, "return restErrorResponse(ftx, clientID, err)") {
+		t.Fatalf("error tail must delegate to the single funnel, got:\n%s", source)
+	}
+	if !strings.Contains(source, "return sendBadRequest(ftx, clientID, err)") {
+		t.Fatalf("decode errors must route through sendBadRequest, got:\n%s", source)
+	}
+	if strings.Contains(source, "could not be decoded") {
+		t.Fatalf("raw decoder text must not reach the wire, got:\n%s", source)
+	}
+	if strings.Contains(source, "ErrorResponsesTotal") {
+		t.Fatalf("per-method increment must be gone (single point in restErrorResponse), got:\n%s", source)
+	}
+	if strings.Contains(source, "err.(withErrorCode)") {
+		t.Fatalf("status must not be derived by direct assert in the tail, got:\n%s", source)
+	}
+}

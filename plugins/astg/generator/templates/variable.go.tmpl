@@ -1,8 +1,7 @@
 {{.DoNotEditComment}}
-// This file contains autonomous types from internal/model package.
+
 package astg
 
-// Variable — аргумент/результат метода или элемент описания (map key/value и т.д.). Содержит TypeRef + имя и метаданные.
 type Variable struct {
 	TypeRef     `json:",inline"`
 	Name        string       `json:"name"`

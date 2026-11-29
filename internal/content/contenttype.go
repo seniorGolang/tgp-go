@@ -33,6 +33,22 @@ var kindToCanonicalMIME = map[string]string{
 	KindYAML:    "application/x-yaml",
 }
 
+// kindToMIMEs — все допустимые media type для kind (включая алиасы).
+var kindToMIMEs = map[string][]string{
+	KindJSON:    {"application/json"},
+	KindForm:    {"application/x-www-form-urlencoded"},
+	KindXML:     {"application/xml", "text/xml"},
+	KindMsgpack: {"application/msgpack", "application/x-msgpack"},
+	KindCBOR:    {"application/cbor"},
+	KindYAML:    {"application/yaml", "application/x-yaml", "text/yaml"},
+}
+
+// MIMEs — допустимые media type для kind.
+func MIMEs(kind string) (mimes []string) {
+
+	return kindToMIMEs[kind]
+}
+
 func Kind(mime string) (s string) {
 
 	mime = strings.TrimSpace(strings.Split(mime, ";")[0])

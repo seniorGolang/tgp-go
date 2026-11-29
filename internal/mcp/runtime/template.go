@@ -6,7 +6,6 @@ import (
 	"strings"
 )
 
-// MatchURITemplate сопоставляет uri с шаблоном вида scheme://{a}/x/{b}.
 func MatchURITemplate(template string, uri string) (vars map[string]string, ok bool) {
 
 	templateParts := splitURIParts(template)

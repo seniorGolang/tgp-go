@@ -16,6 +16,7 @@ func (r *ClientRenderer) RenderHTTP() (err error) {
 
 	srcFile := NewSrcFile(filepath.Base(outDir))
 	srcFile.ImportName(PackageContext, "context")
+	srcFile.ImportName(PackageErrors, "errors")
 	srcFile.ImportName(PackageFmt, "fmt")
 	srcFile.ImportName(PackageIO, "io")
 	srcFile.ImportName(PackageSlog, "slog")
@@ -107,18 +108,28 @@ func (r *ClientRenderer) httpDoRoundTripFunc(outDir string) (c Code) {
 			)
 			bg.If(Id("httpResp").Dot("StatusCode").Op("!=").Id("successCode")).BlockFunc(func(bgErr *Group) {
 				bgErr.Var().Id("respBodyBytes").Index().Byte()
-				bgErr.If(List(Id("respBodyBytes"), Err()).Op("=").Qual(PackageIO, "ReadAll").Call(Id("httpResp").Dot("Body")).Op(";").Err().Op("!=").Nil()).Block(
+				bgErr.If(List(Id("respBodyBytes"), Err()).Op("=").Qual(PackageIO, "ReadAll").Call(Qual(PackageIO, "LimitReader").Call(Id("httpResp").Dot("Body"), Id("maxErrorBodySize"))).Op(";").Err().Op("!=").Nil()).Block(
 					Err().Op("=").Qual(PackageFmt, "Errorf").Call(
-						Lit("HTTP error: %d. URL: %s, Method: %s"),
+						Lit("HTTP error: %d. URL: %s, Method: %s: %w"),
 						Id("httpResp").Dot("StatusCode"),
 						Id("httpReq").Dot("URL").Dot("String").Call(),
 						Id("httpReq").Dot("Method"),
+						Err(),
 					),
 				).Else().Block(
 					Err().Op("=").Id("cli").Dot("httpErrorDecoder").Call(
 						Id("httpResp").Dot("StatusCode"),
 						Id("httpResp").Dot("Header").Dot("Get").Call(Lit("Content-Type")),
 						Id("respBodyBytes"),
+					),
+					// Инвариант: статус не совпал ⇒ err != nil (пользовательский
+					// декодер может вернуть nil — тогда ResponseError).
+					If(Err().Op("==").Nil()).Block(
+						Err().Op("=").Op("&").Id("ResponseError").Values(Dict{
+							Id("StatusCode"):  Id("httpResp").Dot("StatusCode"),
+							Id("ContentType"): Id("httpResp").Dot("Header").Dot("Get").Call(Lit("Content-Type")),
+							Id("Body"):        Id("respBodyBytes"),
+						}),
 					),
 				)
 				bgErr.Id("_").Op("=").Id("httpResp").Dot("Body").Dot("Close").Call()
@@ -147,8 +158,8 @@ func (r *ClientRenderer) httpRecordHTTPMetricsFunc() (c Code) {
 			),
 			If(Id("err").Op("!=").Nil()).Block(
 				Id("success").Op("=").False(),
-				List(Id("ec"), Id("ok")).Op(":=").Id("err").Assert(Id("withErrorCode")),
-				If(Id("ok")).Block(
+				Var().Id("ec").Id("withErrorCode"),
+				If(Qual(PackageErrors, "As").Call(Id("err"), Op("&").Id("ec"))).Block(
 					Id("errCode").Op("=").Id("ec").Dot("Code").Call(),
 				),
 			),

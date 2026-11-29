@@ -32,6 +32,10 @@ func TestRenderTransportMetrics_DefaultSecondsBuckets(t *testing.T) {
 		"latencyBuckets = defaultSecondsBuckets",
 		"Buckets:   durationBuckets",
 		"Buckets:   latencyBuckets",
+		"func (srv *Server) MetricsRegistry() (reg *prometheus.Registry)",
+		"func (srv *Server) ServeMetrics(log *slog.Logger, path string, address string, regs ...*prometheus.Registry)",
+		"[]prometheus.Gatherer{prometheus.DefaultGatherer}",
+		"prometheus.DefaultGatherer.(*prometheus.Registry)",
 	} {
 		if !strings.Contains(source, want) {
 			t.Fatalf("metrics.go must contain %q, got:\n%s", want, source)
@@ -39,6 +43,9 @@ func TestRenderTransportMetrics_DefaultSecondsBuckets(t *testing.T) {
 	}
 	if strings.Contains(source, "0.001, 0.005, 0.01, 0.025") {
 		t.Fatalf("old coarse bucket ladder must not remain, got:\n%s", source)
+	}
+	if strings.Contains(source, "NewGoCollector") {
+		t.Fatalf("go collector must come from DefaultGatherer, not the private registry, got:\n%s", source)
 	}
 }
 

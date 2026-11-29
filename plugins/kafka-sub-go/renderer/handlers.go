@@ -4,7 +4,6 @@ package renderer
 
 import (
 	"path/filepath"
-	"strings"
 
 	. "github.com/dave/jennifer/jen" //nolint:staticcheck,revive
 
@@ -26,7 +25,6 @@ func (r *Renderer) renderHandlers() (err error) {
 	for _, contract := range r.contracts() {
 		for _, suffix := range []string{"", "Meta", "Slice", "Batch"} {
 			handlerName := contract.Name + suffix + "Handler"
-			file.Line().Commentf("%s описывает обработчик событий контракта %s.", handlerName, contract.Name)
 			file.Type().Id(handlerName).InterfaceFunc(func(group *Group) {
 
 				for _, method := range contract.Methods {
@@ -57,7 +55,6 @@ func (r *Renderer) renderHandlers() (err error) {
 				}
 			})
 			optionName := contract.Name + suffix
-			file.Line().Commentf("%s регистрирует %s-форму обработчика контракта %s.", optionName, handlerFormName(suffix), contract.Name)
 			file.Func().Id(optionName).Params(Id("handler").Id(handlerName)).Id("Option").Block(
 				Return(Func().Params(Id("setup").Op("*").Id("setup")).Block(
 					If(Id("handler").Op("==").Nil()).Block(
@@ -79,12 +76,4 @@ func (r *Renderer) renderHandlers() (err error) {
 		}
 	}
 	return file.Save(filepath.Join(r.outDir, "handlers.go"))
-}
-
-func handlerFormName(suffix string) (name string) {
-
-	if suffix == "" {
-		return "обычную"
-	}
-	return strings.ToLower(suffix)
 }

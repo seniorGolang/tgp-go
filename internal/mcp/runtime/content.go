@@ -7,43 +7,36 @@ import (
 	"encoding/json"
 )
 
-// TextContent создаёт text content block.
 func TextContent(text string) (content Content) {
 
 	return Content{Type: ContentTypeText, Text: text}
 }
 
-// ImageContent создаёт image content block (base64 data).
 func ImageContent(data []byte, mimeType string) (content Content) {
 
 	return Content{Type: ContentTypeImage, MimeType: mimeType, Data: base64.StdEncoding.EncodeToString(data)}
 }
 
-// AudioContent создаёт audio content block (base64 data).
 func AudioContent(data []byte, mimeType string) (content Content) {
 
 	return Content{Type: ContentTypeAudio, MimeType: mimeType, Data: base64.StdEncoding.EncodeToString(data)}
 }
 
-// ResourceLinkContent создаёт resource_link content block.
 func ResourceLinkContent(uri string, name string) (content Content) {
 
 	return Content{Type: ContentTypeResourceLink, URI: uri, Name: name}
 }
 
-// ResourceContentsText — text resource contents.
 func ResourceContentsText(uri string, mimeType string, text string) (contents ResourceContents) {
 
 	return ResourceContents{URI: uri, MimeType: mimeType, Text: text}
 }
 
-// ResourceContentsBlob — binary resource contents (base64 blob).
 func ResourceContentsBlob(uri string, mimeType string, data []byte) (contents ResourceContents) {
 
 	return ResourceContents{URI: uri, MimeType: mimeType, Blob: base64.StdEncoding.EncodeToString(data)}
 }
 
-// ToolResultFromContents упаковывает content blocks.
 func ToolResultFromContents(contents []Content, isError bool) (result CallToolResult) {
 
 	result.ResultType = ResultComplete
@@ -52,13 +45,16 @@ func ToolResultFromContents(contents []Content, isError bool) (result CallToolRe
 	return
 }
 
-// ToolResultFromValue упаковывает значение в CallToolResult.
 func ToolResultFromValue(value any, mode string, isError bool) (result CallToolResult, err error) {
 
 	result.ResultType = ResultComplete
 	result.IsError = isError
 	switch mode {
 	case "text":
+		if text, ok := value.(string); ok {
+			result.Content = []Content{TextContent(text)}
+			return
+		}
 		var raw []byte
 		if raw, err = json.Marshal(value); err != nil {
 			return
@@ -77,7 +73,6 @@ func ToolResultFromValue(value any, mode string, isError bool) (result CallToolR
 	return
 }
 
-// ToolResultFromAny выбирает content-blocks / CallToolResult / schema value.
 func ToolResultFromAny(value any, mode string, isError bool) (result CallToolResult, err error) {
 
 	switch typed := value.(type) {
@@ -109,7 +104,6 @@ func ToolResultFromAny(value any, mode string, isError bool) (result CallToolRes
 	return ToolResultFromValue(value, mode, isError)
 }
 
-// isContentBlockType — type из закрытого union MCP content blocks.
 func isContentBlockType(typeName string) (ok bool) {
 
 	switch typeName {
@@ -120,7 +114,6 @@ func isContentBlockType(typeName string) (ok bool) {
 	}
 }
 
-// asContentBlocks распознаёт JSON как []Content только при валидных дискриминаторах всех элементов.
 func asContentBlocks(raw []byte) (blocks []Content, ok bool) {
 
 	if err := json.Unmarshal(raw, &blocks); err != nil || len(blocks) == 0 {
@@ -134,7 +127,6 @@ func asContentBlocks(raw []byte) (blocks []Content, ok bool) {
 	return blocks, true
 }
 
-// PromptMessagesFromValue нормализует результат prompt в []PromptMessage.
 func PromptMessagesFromValue(value any) (messages []PromptMessage, err error) {
 
 	switch typed := value.(type) {
@@ -168,7 +160,6 @@ func PromptMessagesFromValue(value any) (messages []PromptMessage, err error) {
 	return
 }
 
-// ToolResultFromError упаковывает ошибку исполнения tool как isError result.
 func ToolResultFromError(message string) (result CallToolResult) {
 
 	result.ResultType = ResultComplete

@@ -45,7 +45,7 @@ func TestRenderWebSocket_ClientStreamJoinsFeedIn(t *testing.T) {
 		"stream.FeedIn[string](feedCtx, rawIn, samples)",
 		"feedCancel()",
 		"e := <-feedErr",
-		"http.svc.Ingest(feedCtx, samples)",
+		"http.svc.ingest(feedCtx, samples)",
 	} {
 		if !strings.Contains(source, fragment) {
 			t.Fatalf("missing %q in:\n%s", fragment, source)
@@ -70,9 +70,9 @@ func TestRenderWebSocket_UniqueConnAndMixedResults(t *testing.T) {
 	}
 	source := string(content)
 	for _, fragment := range []string{
-		"type wsLiveConn struct",
-		"ticks, response.Count, err = http.svc.Subscribe",
-		"stream.MarshalResult(response)",
+		"&wsConn{c: conn}",
+		"ticks, response.Count, err = http.svc.subscribe",
+		"session.WriteResult(requestBase.ID, response)",
 		"stream.NewSession(",
 		"http.srv.maxOpenStreams",
 		"http.srv.maxWSMessageSize",
@@ -101,8 +101,8 @@ func TestRenderWebSocket_UniqueConnAndMixedResults(t *testing.T) {
 	if strings.Contains(source, "context.WithValue(context.Background(), stream.KeyOverlay") {
 		t.Fatal("WS session must inherit upgrade UserContext, not Background alone")
 	}
-	if strings.Contains(source, "type wsConn struct") {
-		t.Fatal("generic wsConn must not be generated")
+	if strings.Contains(source, "type ws") && strings.Contains(source, "Conn struct") {
+		t.Fatal("per-contract WS adapter must not be generated, shared wsConn lives in server.go")
 	}
 }
 
@@ -176,15 +176,17 @@ func TestRenderSSE_MixedResultsFinalMarshal(t *testing.T) {
 		"streamCtx, cancel := context.WithCancel(parentCtx)",
 		"defer cancel()",
 		"conn := ftx.RequestCtx().Conn()",
-		"conn.SetWriteDeadline(time.Now().Add(http.srv.streamWriteTimeout))",
+		"conn.SetWriteDeadline(time.Now().Add(http.srv.effectiveStreamWriteTimeout()))",
 		"stream.OpenSSE(writer, beforeWrite)",
 		"stream.PumpSSEServerStreamTyped[string]",
-		"stream.MarshalResult(response)",
+		"ackResult, writeErr = stream.MarshalResult(response)",
+		"stream.WriteSSEBuf(writer, stream.Message{",
+		"Result: ackResult",
 		"stream.WriteSSEError(writer, requestBase.ID, writeErr, beforeWrite)",
 		"stream.DefaultSSEHeartbeat",
 		"effectiveSSEHeartbeat()",
 		"X-Accel-Buffering",
-		"ticks, response.Count, writeErr = http.svc.Subscribe(streamCtx",
+		"ticks, response.Count, writeErr = http.svc.subscribe(streamCtx",
 		"return nil",
 	} {
 		if !strings.Contains(source, fragment) {
@@ -197,7 +199,7 @@ func TestRenderSSE_MixedResultsFinalMarshal(t *testing.T) {
 	if strings.Count(source, "defer release()") != 1 {
 		t.Fatal("SSE must release the slot exactly once, inside the writer")
 	}
-	if strings.Contains(source, "ticks, response.Count, err = http.svc.Subscribe") {
+	if strings.Contains(source, "ticks, response.Count, err = http.svc.subscribe") {
 		t.Fatal("BodyStreamWriter must not assign named handler err")
 	}
 	if !strings.Contains(source, "stream.MarshalResult(response)") || !strings.Contains(source, "stream.WriteSSEError(writer, requestBase.ID, writeErr, beforeWrite)") {
@@ -217,7 +219,7 @@ func TestRenderSSE_MixedResultsFinalMarshal(t *testing.T) {
 	if idxDefer < 0 || idxDefer > idxBody {
 		t.Fatal("conditional release must be deferred before body parse to cover error branches")
 	}
-	if idxConn := strings.Index(source, "conn.SetWriteDeadline(time.Now().Add(http.srv.streamWriteTimeout))"); idxConn < 0 {
+	if idxConn := strings.Index(source, "conn.SetWriteDeadline(time.Now().Add(http.srv.effectiveStreamWriteTimeout()))"); idxConn < 0 {
 		t.Fatal("missing SetWriteDeadline")
 	} else if idxOpen := strings.Index(source, "stream.OpenSSE(writer, beforeWrite)"); idxOpen < idxConn {
 		t.Fatal("rolling deadline callback must be declared before OpenSSE")
@@ -232,7 +234,7 @@ func TestRenderSSE_MixedResultsFinalMarshal(t *testing.T) {
 	if strings.Contains(source, "streamCtx := ftx.Context()") {
 		t.Fatal("SSE must not use request context as stream lifetime without WithCancel")
 	}
-	if strings.Contains(source, "ticks, err = http.svc.Subscribe") {
+	if strings.Contains(source, "ticks, err = http.svc.subscribe") {
 		t.Fatal("SSE must not drop non-chan results")
 	}
 	if strings.Contains(source, `fmt.Fprintf(writer, "data: %s`) {
@@ -293,7 +295,7 @@ func TestRenderSSE_CancelsStreamContextInsideWriter(t *testing.T) {
 		"var writeErr error",
 		"streamCtx, cancel := context.WithCancel(parentCtx)",
 		"defer cancel()",
-		"ticks, writeErr = http.svc.Subscribe(streamCtx",
+		"ticks, writeErr = http.svc.subscribe(streamCtx",
 		"stream.PumpSSEServerStreamTyped[string](streamCtx,",
 		"stream.EmptyResult()",
 		"return nil",
@@ -434,5 +436,137 @@ func streamTestProject(name string, transportTag string) (project *model.Project
 				},
 			},
 		},
+	}
+}
+
+func TestRenderStreamRPC_PublicRPCErrorCodeOverride(t *testing.T) {
+
+	if !strings.Contains(streamRPCGo, "type wireExternal interface") {
+		t.Fatalf("stream package must declare wireExternal contract:\n%s", streamRPCGo)
+	}
+	if !strings.Contains(streamRPCGo, "err = dual.ExternalError()") {
+		t.Fatalf("publicRPCError must swap paired errors to their external form:\n%s", streamRPCGo)
+	}
+	if strings.Contains(streamRPCGo, "type wireInternal interface") {
+		t.Fatalf("unpaired stream errors default to internalError without the wireInternal flag:\n%s", streamRPCGo)
+	}
+	if strings.Contains(streamRPCGo, "err.(interface{ Code() int })") {
+		t.Fatalf("error code must be extracted via errors.As, not direct assert:\n%s", streamRPCGo)
+	}
+	if !strings.Contains(streamRPCGo, "var coder interface{ Code() int }") {
+		t.Fatalf("expected errors.As target for Code() int:\n%s", streamRPCGo)
+	}
+	if !strings.Contains(streamRPCGo, "code = coder.Code()") {
+		t.Fatalf("wire code must be overridable by the carried error's Code():\n%s", streamRPCGo)
+	}
+}
+
+func TestRenderSSE_EndsSpanForUntracedContractInTracedProject(t *testing.T) {
+
+	project := streamTestProject("Live", model.TagServerSSE)
+	traced := streamTestProject("Matrix", model.TagServerSSE)
+	traced.Contracts[0].Annotations[TagTrace] = ""
+	project.Contracts = append(project.Contracts, traced.Contracts[0])
+
+	dir := filepath.Join(t.TempDir(), "transport")
+	renderer := NewContractRenderer(project, project.Contracts[0], dir)
+	if err := renderer.RenderSSE(); err != nil {
+		t.Fatalf("RenderSSE: %v", err)
+	}
+	content, err := os.ReadFile(filepath.Join(dir, "live-sse.go"))
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	source := string(content)
+	if !strings.Contains(source, "trace.SpanFromContext(streamCtx).End()") {
+		t.Fatalf("SSE writer must end the middleware span even without @tg trace on the contract, got:\n%s", source)
+	}
+}
+
+func TestRenderSSE_DecodesUnknownContentLength(t *testing.T) {
+
+	project := streamTestProject("Live", model.TagServerSSE)
+	dir := filepath.Join(t.TempDir(), "transport")
+	renderer := NewContractRenderer(project, project.Contracts[0], dir)
+	if err := renderer.RenderSSE(); err != nil {
+		t.Fatalf("RenderSSE: %v", err)
+	}
+	content, err := os.ReadFile(filepath.Join(dir, "live-sse.go"))
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	source := string(content)
+	if !strings.Contains(source, "contentLength > 0 || contentLength == -1") {
+		t.Fatalf("chunked/unknown Content-Length must still be decoded, got:\n%s", source)
+	}
+	if !strings.Contains(source, "errors.Is(err, io.EOF)") {
+		t.Fatalf("empty chunked body (io.EOF) must not fail the request, got:\n%s", source)
+	}
+	if strings.Contains(source, "ContentLength() != 0") {
+		t.Fatalf("CL==0/==-1 must not be treated the same, got:\n%s", source)
+	}
+}
+
+func TestRenderWebSocket_OriginCheckedBeforeUpgrade(t *testing.T) {
+
+	project := streamTestProject("Live", model.TagServerWS)
+	dir := filepath.Join(t.TempDir(), "transport")
+	contractRenderer := NewContractRenderer(project, project.Contracts[0], dir)
+	if err := contractRenderer.RenderWebSocket(); err != nil {
+		t.Fatalf("RenderWebSocket: %v", err)
+	}
+	if err := contractRenderer.RenderHTTP(); err != nil {
+		t.Fatalf("RenderHTTP: %v", err)
+	}
+	transportRenderer := NewTransportRenderer(project, dir)
+	if err := transportRenderer.RenderTransportServer(); err != nil {
+		t.Fatalf("RenderTransportServer: %v", err)
+	}
+	wsSource := mustReadFile(t, filepath.Join(dir, "live-websocket.go"))
+	if strings.Contains(wsSource, `origin == ""`) {
+		t.Fatalf("empty Origin must be allowed (non-browser client), got:\n%s", wsSource)
+	}
+	if !strings.Contains(wsSource, `if origin != "" {`) {
+		t.Fatalf("only non-empty Origin must be compared, got:\n%s", wsSource)
+	}
+	if !strings.Contains(wsSource, "_ = conn.Close()") {
+		t.Fatalf("mismatch fallback must close the hijacked conn, got:\n%s", wsSource)
+	}
+	serverSource := mustReadFile(t, filepath.Join(dir, "server.go"))
+	if !strings.Contains(serverSource, "func wsOriginMatches(origin string, host string) (ok bool)") {
+		t.Fatalf("expected shared origin matcher in server.go, got:\n%s", serverSource)
+	}
+	httpSource := mustReadFile(t, filepath.Join(dir, "live-http.go"))
+	if !strings.Contains(httpSource, "wsOriginMatches(origin, ftx.Hostname())") {
+		t.Fatalf("middleware must check Origin before upgrade, got:\n%s", httpSource)
+	}
+	if !strings.Contains(httpSource, "fiber.ErrForbidden") {
+		t.Fatalf("origin mismatch must answer 403 pre-upgrade, got:\n%s", httpSource)
+	}
+}
+
+func TestRenderTransportOptions_StreamTimeoutsMinimum(t *testing.T) {
+
+	project := streamTestProject("Live", model.TagServerSSE)
+	dir := filepath.Join(t.TempDir(), "transport")
+	renderer := NewTransportRenderer(project, dir)
+	if err := renderer.RenderTransportOptions(); err != nil {
+		t.Fatalf("RenderTransportOptions: %v", err)
+	}
+	content, err := os.ReadFile(filepath.Join(dir, "options.go"))
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	source := string(content)
+	for _, fragment := range []string{
+		"if timeout < time.Second {",
+		"slog.Warn(\"stream write timeout below 1s minimum, keeping previous value\"",
+		"if interval < time.Second {",
+		"slog.Warn(\"sse heartbeat below 1s minimum, keeping previous value\"",
+		"srv.sseHeartbeat = interval",
+	} {
+		if !strings.Contains(source, fragment) {
+			t.Fatalf("missing %q in:\n%s", fragment, source)
+		}
 	}
 }

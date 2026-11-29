@@ -21,6 +21,26 @@ func (r *transportRenderer) contractHasObservableTransport(contract *model.Contr
 		model.ContractHasSSE(r.project, contract)
 }
 
+// hasWSWithCookieOverlay — есть ли WS-методы, читающие куки: для них дефолт
+// SameOrigin (CSWSH), остальные WS не подвержены и остаются без проверки.
+func (r *transportRenderer) hasWSWithCookieOverlay() (ok bool) {
+
+	for _, contract := range r.contractsSorted() {
+		if !model.ContractHasWS(r.project, contract) {
+			continue
+		}
+		for _, method := range contract.Methods {
+			if !model.MethodIsWS(r.project, contract, method) {
+				continue
+			}
+			if len(usedCookieNamesForRequestOverlay(r.project, contract, method)) > 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (r *transportRenderer) fiberFunc() (c Code) {
 
 	return Func().Params(Id("srv").Op("*").Id("Server")).
@@ -70,7 +90,7 @@ func (r *transportRenderer) withLogFunc() (c Code) {
 					continue
 				}
 				bg.If(Id("srv").Dot("http" + contract.Name).Op("!=").Nil()).Block(
-					Id("srv").Dot("http" + contract.Name).Op("=").Id("srv").Dot("http" + contract.Name).Dot("WithLog").Call(),
+					Id("srv").Dot("http" + contract.Name).Dot("svc").Dot("WithLog").Call(),
 				)
 			}
 			bg.Return(Id("srv"))
@@ -101,7 +121,7 @@ func (r *transportRenderer) withTraceFunc() (c Code) {
 					continue
 				}
 				bg.If(Id("srv").Dot("http" + contract.Name).Op("!=").Nil()).Block(
-					Id("srv").Dot("http" + contract.Name).Op("=").Id("srv").Dot("http" + contract.Name).Dot("WithTrace").Call(),
+					Id("srv").Dot("http" + contract.Name).Dot("svc").Dot("WithTrace").Call(),
 				)
 			}
 			bg.Return(Id("srv"))
@@ -126,7 +146,7 @@ func (r *transportRenderer) withMetricsFunc() (c Code) {
 					continue
 				}
 				bg.If(Id("srv").Dot("http" + contract.Name).Op("!=").Nil()).Block(
-					Id("srv").Dot("http" + contract.Name).Op("=").Id("srv").Dot("http" + contract.Name).Dot("WithMetrics").Call(Id("srv").Dot("metrics")),
+					Id("srv").Dot("http" + contract.Name).Dot("svc").Dot("WithMetrics").Call(Id("srv").Dot("metrics")),
 				)
 			}
 			bg.Return(Id("srv"))
@@ -164,6 +184,11 @@ func (r *transportRenderer) serverNewFunc() (c Code) {
 					dict[Id("maxOpenStreams")] = Id("defaultMaxOpenStreams")
 					dict[Id("maxWSConnections")] = Id("defaultMaxWSConnections")
 					dict[Id("maxWSMessageSize")] = Id("defaultMaxWSMessageSize")
+					if r.hasWSWithCookieOverlay() {
+						dict[Id("wsOriginSame")] = True()
+					} else {
+						dict[Id("wsOriginSame")] = False()
+					}
 				}
 				dict[Id("headerHandlers")] = Make(Map(String()).Id("HeaderHandler"))
 				dict[Id("config")] = Qual(PackageFiber, "Config").Values(Dict{
@@ -186,7 +211,8 @@ func (r *transportRenderer) serverNewFunc() (c Code) {
 			},
 			))
 			bg.Line()
-			// Config options mutate srv.config; service options no-op while srvHTTP is nil.
+			// Единственный прогон опций: конфигурация пишется до fiber.New,
+			// Use/SetRoutes откладываются в srv.wire (см. опции в options.go).
 			bg.For(List(Id("_"), Id("option")).Op(":=").Range().Id("options")).Block(
 				Id("option").Call(Id("srv")),
 			)
@@ -202,7 +228,8 @@ func (r *transportRenderer) serverNewFunc() (c Code) {
 				bg.Id("srv").Dot("srvHTTP").Dot("Use").Call(Id("srv").Dot("bearerMiddleware"))
 			}
 			if r.hasMetrics() {
-				bg.Id("srv").Dot("srvHTTP").Dot("Use").Call(Id("srv").Dot("inFlightMiddleware"))
+				// requests_in_flight живёт на уровне маршрутов (SetRoutes, batch-mounts):
+				// на app-level Use ftx.Route() — псевдо-маршрут Use, лейбл неверен.
 				bg.Id("srv").Dot("srvHTTP").Dot("Use").Call(Id("srv").Dot("requestDurationMiddleware"))
 			}
 			if r.hasTrace() {
@@ -210,20 +237,38 @@ func (r *transportRenderer) serverNewFunc() (c Code) {
 			}
 			bg.Id("srv").Dot("srvHTTP").Dot("Use").Call(Id("srv").Dot("setLogger"))
 			bg.Id("srv").Dot("srvHTTP").Dot("Use").Call(Id("srv").Dot("headersHandler"))
-			// Second pass: service options register routes now that srvHTTP exists.
-			bg.For(List(Id("_"), Id("option")).Op(":=").Range().Id("options")).Block(
-				Id("option").Call(Id("srv")),
+			if r.hasJSONRPC() {
+				// Диспетчеры batch-путей собираются до wire: SetRoutes групп
+				// связывает http.srv.jsonRPCBatch[batchPath].handle.
+				bg.Id("initJSONRPC").Call(Id("srv"))
+			}
+			// Отложенное связывание опций: user middleware и маршруты сервисов,
+			// в порядке опций — ровно там, где раньше стоял второй прогон.
+			bg.For(List(Id("_"), Id("wireFn")).Op(":=").Range().Id("srv").Dot("wire")).Block(
+				Id("wireFn").Call(),
 			)
 			if r.hasBearerSecurity() {
-				bg.If(Id("srv").Dot("auth").Op("!=").Nil()).Block(
-					Id("srv").Dot("srvHTTP").Dot("Get").Call(Qual(r.pkgPath(r.outDir)+"/bearer", "WellKnownPath"), Id("srv").Dot("resourceMetadata")),
-				)
+				bg.If(Id("srv").Dot("auth").Op("!=").Nil()).BlockFunc(func(wg *Group) {
+					if r.hasMetrics() {
+						wg.Id("srv").Dot("srvHTTP").Dot("Get").Call(Qual(r.pkgPath(r.outDir)+"/bearer", "WellKnownPath"), Id("srv").Dot("inFlightMiddleware"), Id("srv").Dot("resourceMetadata"))
+						return
+					}
+					wg.Id("srv").Dot("srvHTTP").Dot("Get").Call(Qual(r.pkgPath(r.outDir)+"/bearer", "WellKnownPath"), Id("srv").Dot("resourceMetadata"))
+				})
 			}
 			bg.Line()
 			if r.hasJSONRPC() {
-				bg.Id("initJSONRPCMethodMaps").Call(Id("srv"))
 				for _, mount := range model.JSONRPCBatchMounts(r.project) {
-					bg.Id("srv").Dot("srvHTTP").Dot("Post").Call(Lit(mount), Id("srv").Dot("batchHandler").Call(Lit(mount)))
+					// Mount без методов не регистрируется: живой маршрут, вечно
+					// отвечающий -32601, в поверхности API не нужен.
+					if !r.mountHasJSONRPCMethods(mount) {
+						continue
+					}
+					if r.hasMetrics() {
+						bg.Id("srv").Dot("srvHTTP").Dot("Post").Call(Lit(mount), Id("srv").Dot("inFlightMiddleware"), Id("srv").Dot("jsonRPCBatch").Index(Lit(mount)).Dot("handle"))
+						continue
+					}
+					bg.Id("srv").Dot("srvHTTP").Dot("Post").Call(Lit(mount), Id("srv").Dot("jsonRPCBatch").Index(Lit(mount)).Dot("handle"))
 				}
 			}
 			bg.Return()
@@ -312,10 +357,12 @@ func (r *transportRenderer) shutdownFunc() (c Code) {
 				sg.Var().Defs(
 					Id("httpErr").Error(),
 					Id("metricsErr").Error(),
-					Id("traceErr").Error(),
 					Id("streamErr").Error(),
 					Id("wg").Qual(PackageSync, "WaitGroup"),
 				)
+				if r.hasTrace() {
+					sg.Var().Id("traceErr").Error()
+				}
 				sg.If(Id("srv").Dot("srvHTTP").Op("!=").Nil()).Block(
 					Id("wg").Dot("Go").Call(Func().Params().Block(
 						Id("httpErr").Op("=").Id("srv").Dot("srvHTTP").Dot("ShutdownWithTimeout").Call(Id("timeout")),
@@ -343,7 +390,11 @@ func (r *transportRenderer) shutdownFunc() (c Code) {
 						Id("streamErr").Op("=").Id("shutdownCtx").Dot("Err").Call(),
 					),
 				)
-				sg.Id("srv").Dot("shutdownErr").Op("=").Qual(PackageErrors, "Join").Call(Id("httpErr"), Id("metricsErr"), Id("traceErr"), Id("streamErr"))
+				if r.hasTrace() {
+					sg.Id("srv").Dot("shutdownErr").Op("=").Qual(PackageErrors, "Join").Call(Id("httpErr"), Id("metricsErr"), Id("traceErr"), Id("streamErr"))
+				} else {
+					sg.Id("srv").Dot("shutdownErr").Op("=").Qual(PackageErrors, "Join").Call(Id("httpErr"), Id("metricsErr"), Id("streamErr"))
+				}
 			}))
 			bg.Err().Op("=").Id("srv").Dot("shutdownErr")
 			bg.Return()
@@ -377,13 +428,7 @@ func (r *transportRenderer) sendHTTPErrorFunc() (c Code) {
 		Params(Err().Error()).
 		BlockFunc(func(bg *Group) {
 			bg.Id("clientID").Op(":=").Qual(srvctxPkgPath, "GetClientID").Call(Id(VarNameFtx).Dot("Context").Call())
-			bg.If(List(Id("server"), Id("ok")).Op(":=").Id(VarNameFtx).Dot("Locals").Call(Lit("server")).Assert(Op("*").Id("Server")).Op(";").Id("ok").Op("&&").Id("server").Dot("metrics").Op("!=").Nil()).Block(
-				Id("server").Dot("metrics").Dot("ErrorResponsesTotal").Dot("WithLabelValues").Call(
-					Lit("json-rpc"),
-					Qual(PackageStrconv, "Itoa").Call(Id("statusCode")),
-					Id("clientID"),
-				).Dot("Inc").Call(),
-			)
+			bg.Id("countErrorResponse").Call(Id(VarNameFtx), Id("clientID"), Lit("json-rpc"), Id("statusCode"))
 			bg.Id(VarNameFtx).Dot("Response").Call().Dot("Header").Dot("SetContentType").Call(Lit("text/plain"))
 			bg.Id(VarNameFtx).Dot("Status").Call(Id("statusCode"))
 			bg.List(Id("_"), Err()).Op("=").Id(VarNameFtx).Dot("WriteString").Call(Id("message"))

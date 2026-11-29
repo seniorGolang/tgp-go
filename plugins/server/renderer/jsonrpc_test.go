@@ -55,32 +55,23 @@ func TestRenderJsonRPC_ServiceBatchUsesScopedMethodMap(t *testing.T) {
 	}
 	source := string(content)
 
-	if !strings.Contains(source, `methods := http.srv.jsonRPCMethodMaps["/api/v1/rpc"]`) {
-		t.Fatalf("expected scoped methods lookup for /api/v1/rpc, got:\n%s", source)
+	if strings.Contains(source, "func (http *httpRpc) serveBatch(") {
+		t.Fatalf("per-service serveBatch must be deduplicated into shared runtime, got:\n%s", source)
 	}
-	if strings.Contains(source, `jsonRPCMethodMaps["/"]`) {
-		t.Fatalf("service serveBatch must not use root method map, got:\n%s", source)
+	if strings.Contains(source, "_serveMethod") {
+		t.Fatalf("per-service _serveMethod must be deduplicated into shared runtime, got:\n%s", source)
 	}
-	if !strings.Contains(source, "http.srv.doSingleBatch(") {
-		t.Fatalf("expected srv.doSingleBatch for single request, got:\n%s", source)
+	if !strings.Contains(source, `http.srv.serveMethodJsonRPC(ftx, "echo", http.echoWithContext)`) {
+		t.Fatalf("serve wrapper must delegate to shared dispatcher without adapter layer, got:\n%s", source)
 	}
-	if !strings.Contains(source, "http.srv.doBatch(") {
-		t.Fatalf("expected srv.doBatch for batch request, got:\n%s", source)
+	if strings.Contains(source, "methodJsonRPCWithFiber") {
+		t.Fatalf("fiber adapter layer must be gone, got:\n%s", source)
 	}
-	if !strings.Contains(source, `makeErrorResponseJsonRPC(requestBase.ID, code, err.Error(), err)`) {
-		t.Fatalf("method error must be passed as-is into data, got:\n%s", source)
+	if !strings.Contains(source, "makeErrorResponseJsonRPCFromError(ctx, requestBase.ID, err)") {
+		t.Fatalf("method error must dispatch through makeErrorResponseJsonRPCFromError, got:\n%s", source)
 	}
-	if !strings.Contains(source, "stream.DecodeEnvelope[baseJSONRPC](") {
-		t.Fatalf("expected stream.DecodeEnvelope for batch body, got:\n%s", source)
-	}
-	if !strings.Contains(source, "stream.ErrBatchTooLarge") {
-		t.Fatalf("expected ErrBatchTooLarge handling, got:\n%s", source)
-	}
-	if strings.Contains(source, "Decode(&requests)") {
-		t.Fatalf("full batch Decode(&requests) must not be generated, got:\n%s", source)
-	}
-	if strings.Contains(source, "func (http *httpRpc) doSingleBatch(") {
-		t.Fatalf("local doSingleBatch must be removed, got:\n%s", source)
+	if strings.Contains(source, "withErrorCode") {
+		t.Fatalf("wire error codes must not be derived from HTTP statuses, got:\n%s", source)
 	}
 }
 
@@ -158,8 +149,32 @@ func TestRenderTransportJsonRPC_SnapshotsOverlayWithoutGetter(t *testing.T) {
 	if !strings.Contains(source, `ftx.SetContext(context.WithValue(ftx.Context(), keyRequestOverlay, requestOverlayFromFiber(ftx)))`) {
 		t.Fatalf("serveBatch must snapshot overlay before workers:\n%s", source)
 	}
-	if strings.Count(source, "requestOverlayFromFiber(ftx)") != 1 {
-		t.Fatalf("overlay must be snapshotted once at serveBatch, got %d:\n%s", strings.Count(source, "requestOverlayFromFiber(ftx)"), source)
+	if strings.Count(source, "requestOverlayFromFiber(ftx)") != 2 {
+		t.Fatalf("overlay must be snapshotted once in serveBatch and once in serveMethodJsonRPC, got %d:\n%s", strings.Count(source, "requestOverlayFromFiber(ftx)"), source)
+	}
+	if !strings.Contains(source, "func (srv *Server) serveMethodJsonRPC(") {
+		t.Fatalf("expected shared single dispatcher:\n%s", source)
+	}
+	if !strings.Contains(source, `if method != methodName`) {
+		t.Fatalf("empty method must mismatch like unknown method:\n%s", source)
+	}
+	if strings.Contains(source, `method != ""`) {
+		t.Fatalf("empty method must not bypass method check:\n%s", source)
+	}
+	if strings.Count(source, "StatusNoContent") != 2 {
+		t.Fatalf("only sendResponse/sendJSONRPCResponse may answer 204 (empty batch, notification):\n%s", source)
+	}
+	if !strings.Contains(source, "func makeErrorResponseJsonRPCFromError(ctx context.Context, id idJSONRPC, err error)") {
+		t.Fatalf("expected wire error dispatcher:\n%s", source)
+	}
+	if !strings.Contains(source, "err = dual.ExternalError()") {
+		t.Fatalf("paired errors must be swapped to their external form:\n%s", source)
+	}
+	if !strings.Contains(source, "marked.WireInternal()") {
+		t.Fatalf("unpaired WireInternal-marked errors must be masked to internalError:\n%s", source)
+	}
+	if !strings.Contains(source, "code = coder.Code()") {
+		t.Fatalf("wire code must be overridable by the carried error's Code():\n%s", source)
 	}
 	doBatchStart := strings.Index(source, "func (srv *Server) doBatch(")
 	if doBatchStart < 0 {
@@ -168,8 +183,8 @@ func TestRenderTransportJsonRPC_SnapshotsOverlayWithoutGetter(t *testing.T) {
 	if strings.Contains(source[doBatchStart:], "requestOverlayFromFiber") {
 		t.Fatalf("doBatch must not read Fiber headers:\n%s", source[doBatchStart:])
 	}
-	if !strings.Contains(source[doBatchStart:], `makeErrorResponseJsonRPC(requests[i].ID, invalidRequestError, "request context cancelled", nil)`) {
-		t.Fatalf("doBatch must emit cancelled error for missing results:\n%s", source[doBatchStart:])
+	if !strings.Contains(source[doBatchStart:], `makeErrorResponseJsonRPC(requests[i].ID, serverError, "request context cancelled", nil)`) {
+		t.Fatalf("doBatch must emit cancelled server error for missing results:\n%s", source[doBatchStart:])
 	}
 	if !strings.Contains(source[doBatchStart:], "recover()") {
 		t.Fatalf("doBatch workers must recover panics:\n%s", source[doBatchStart:])
@@ -233,26 +248,11 @@ func TestRenderJsonRPC_ReadsOverlayStructFromContext(t *testing.T) {
 	if !strings.Contains(source, `overlay.Get("x-supplier-id")`) {
 		t.Fatalf("handler must read cookie from overlay:\n%s", source)
 	}
-	if strings.Count(source, "requestOverlayFromFiber(ftx)") != 2 {
-		t.Fatalf("serveBatch and _serveMethod must snapshot overlay, got %d:\n%s", strings.Count(source, "requestOverlayFromFiber(ftx)"), source)
+	if strings.Count(source, "requestOverlayFromFiber(ftx)") != 0 {
+		t.Fatalf("overlay snapshot must live in shared runtime, got %d:\n%s", strings.Count(source, "requestOverlayFromFiber(ftx)"), source)
 	}
-	if !strings.Contains(source, "func (http *httpAbac) _serveMethod(") {
-		t.Fatalf("expected _serveMethod:\n%s", source)
-	}
-	serveMethod := source[strings.Index(source, "func (http *httpAbac) _serveMethod("):] //nolint:gocritic // Index guarded by Contains above
-	if !strings.Contains(serveMethod, "requestOverlayFromFiber(ftx)") {
-		t.Fatalf("_serveMethod must snapshot overlay:\n%s", serveMethod)
-	}
-	mnaIdx := strings.Index(serveMethod, "SetStatusCode(fiber.StatusMethodNotAllowed)")
-	if mnaIdx < 0 {
-		t.Fatalf("_serveMethod must handle method not allowed:\n%s", serveMethod)
-	}
-	branch := serveMethod[mnaIdx:]
-	if end := strings.Index(branch, "\n\t}"); end > 0 {
-		branch = branch[:end]
-	}
-	if strings.Count(branch, "return") != 2 {
-		t.Fatalf("_serveMethod must return after 405 response, got:\n%s", branch)
+	if strings.Contains(source, "func (http *httpAbac) _serveMethod(") {
+		t.Fatalf("_serveMethod must be deduplicated into shared runtime:\n%s", source)
 	}
 }
 
@@ -433,10 +433,13 @@ func TestRenderJsonRPC_ContractWithoutKeysSkipsSnapshotWhenSiblingHasKeys(t *tes
 		t.Fatalf("read transport jsonrpc: %v", err)
 	}
 	if !strings.Contains(string(transportSrc), "requestOverlayFromFiber") {
-		t.Fatalf("shared serveBatch must snapshot when any contract needs overlay:\n%s", transportSrc)
+		t.Fatalf("shared dispatchers must snapshot when any contract needs overlay:\n%s", transportSrc)
 	}
 	if !strings.Contains(string(transportSrc), "SetContext(context.WithValue") {
-		t.Fatalf("shared serveBatch must WithValue overlay when keys exist:\n%s", transportSrc)
+		t.Fatalf("shared dispatchers must WithValue overlay when keys exist:\n%s", transportSrc)
+	}
+	if got := strings.Count(string(transportSrc), "requestOverlayFromFiber(ftx)"); got != 2 {
+		t.Fatalf("shared serveBatch and serveMethodJsonRPC must snapshot overlay once each, got %d:\n%s", got, transportSrc)
 	}
 
 	rpcSrc, err := os.ReadFile(filepath.Join(dir, "rpc-jsonrpc.go"))
@@ -451,8 +454,45 @@ func TestRenderJsonRPC_ContractWithoutKeysSkipsSnapshotWhenSiblingHasKeys(t *tes
 	if err != nil {
 		t.Fatalf("read abac jsonrpc: %v", err)
 	}
-	if strings.Count(string(abacSrc), "requestOverlayFromFiber(ftx)") != 2 {
-		t.Fatalf("contract with keys must snapshot in serveBatch and _serveMethod, got %d:\n%s",
+	if strings.Count(string(abacSrc), "requestOverlayFromFiber(ftx)") != 0 {
+		t.Fatalf("overlay snapshot must live in shared runtime, got %d:\n%s",
 			strings.Count(string(abacSrc), "requestOverlayFromFiber(ftx)"), abacSrc)
+	}
+}
+
+func TestRenderTransportJsonRPC_NotificationPolicy(t *testing.T) {
+
+	project := jsonRPCOverlayTestProject()
+	dir := filepath.Join(t.TempDir(), "transport")
+	renderer := NewTransportRenderer(project, dir)
+	if err := renderer.RenderTransportJSONRPC(); err != nil {
+		t.Fatalf("RenderTransportJSONRPC: %v", err)
+	}
+	content, err := os.ReadFile(filepath.Join(dir, "jsonrpc.go"))
+	if err != nil {
+		t.Fatalf("read generated file: %v", err)
+	}
+	source := string(content)
+
+	doSingleStart := strings.Index(source, "func (srv *Server) doSingleBatch(")
+	if doSingleStart < 0 {
+		t.Fatalf("expected doSingleBatch:\n%s", source)
+	}
+	doSingleEnd := doSingleStart + strings.Index(source[doSingleStart:], "\nfunc ")
+	doSingle := source[doSingleStart:doSingleEnd]
+	if !strings.Contains(doSingle, `makeErrorResponseJsonRPC(request.ID, serverError, "request context cancelled", nil)`) {
+		t.Fatalf("cancelled must map to serverError (-32000):\n%s", doSingle)
+	}
+	if !strings.Contains(doSingle, "response.Error.Code == invalidRequestError") {
+		t.Fatalf("notification validation errors must pass through with id:null, got:\n%s", doSingle)
+	}
+	if !strings.Contains(doSingle, "return nil") {
+		t.Fatalf("dropped notifications must yield no response, got:\n%s", doSingle)
+	}
+	if strings.Contains(source, "ftx.Context().Err() != nil") {
+		t.Fatalf("dead single-path context check must be removed:\n%s", source)
+	}
+	if !strings.Contains(source, "if resp != nil {") {
+		t.Fatalf("batch workers must send by response presence, got:\n%s", source)
 	}
 }

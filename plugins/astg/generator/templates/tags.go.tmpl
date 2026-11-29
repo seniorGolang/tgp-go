@@ -1,4 +1,4 @@
-{{.DoNotEditComment}}// This file contains autonomous types from internal/tags package.
+{{.DoNotEditComment}}
 package astg
 
 import (
@@ -9,21 +9,19 @@ import (
 )
 
 const (
-	// Mark is the annotation mark used in Go comments.
+	
 	Mark = "@tg"
 )
 
-// DocTags represents a map of annotation tags.
 type DocTags map[string]string
 
-// MarshalJSON implements json.Marshaler interface.
 func (tags DocTags) MarshalJSON() (bytes []byte, err error) {
 
 	if len(tags) == 0 {
 		return json.Marshal(nil)
 	}
-	// Преобразуем map[string]string в map[string]any
-	// Пустые строки заменяем на true (булево значение)
+	
+	
 	result := make(map[string]any)
 	for k, v := range tags {
 		if v == "" {
@@ -35,9 +33,8 @@ func (tags DocTags) MarshalJSON() (bytes []byte, err error) {
 	return json.Marshal(result)
 }
 
-// UnmarshalJSON implements json.Unmarshaler interface.
 func (tags *DocTags) UnmarshalJSON(data []byte) error {
-	// Десериализуем в map[string]any, чтобы обработать булевы значения
+	
 	var raw map[string]any
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
@@ -50,8 +47,8 @@ func (tags *DocTags) UnmarshalJSON(data []byte) error {
 		*tags = make(DocTags)
 	}
 
-	// Преобразуем обратно в map[string]string
-	// Булевы true заменяем на пустую строку
+	
+	
 	for k, v := range raw {
 		switch val := v.(type) {
 		case bool:
@@ -63,7 +60,7 @@ func (tags *DocTags) UnmarshalJSON(data []byte) error {
 		case string:
 			(*tags)[k] = val
 		default:
-			// Для других типов преобразуем в строку
+			
 			(*tags)[k] = fmt.Sprintf("%v", val)
 		}
 	}
@@ -71,7 +68,6 @@ func (tags *DocTags) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// Merge объединяет теги из другого DocTags в текущий.
 func (tags DocTags) Merge(t DocTags) DocTags {
 
 	if tags == nil {
@@ -84,7 +80,6 @@ func (tags DocTags) Merge(t DocTags) DocTags {
 	return tags
 }
 
-// ParseTags парсит аннотации из документации.
 func ParseTags(docs []string) (tags DocTags) {
 
 	tags = make(DocTags)
@@ -125,13 +120,11 @@ func ParseTags(docs []string) (tags DocTags) {
 	return
 }
 
-// IsSet проверяет, установлен ли тег.
 func (tags DocTags) IsSet(tagName string) (found bool) {
 	_, found = tags[tagName]
 	return
 }
 
-// Contains проверяет, содержит ли DocTags ключ, содержащий указанное слово.
 func (tags DocTags) Contains(word string) (found bool) {
 
 	for key := range tags {
@@ -142,7 +135,6 @@ func (tags DocTags) Contains(word string) (found bool) {
 	return
 }
 
-// ToDocs преобразует DocTags обратно в строки документации.
 func (tags DocTags) ToDocs() (docs []string) {
 
 	for key, value := range tags {
@@ -151,7 +143,6 @@ func (tags DocTags) ToDocs() (docs []string) {
 	return
 }
 
-// Sub возвращает подмножество тегов с указанным префиксом.
 func (tags DocTags) Sub(prefix string) (subTags DocTags) {
 
 	prefix += "."
@@ -164,12 +155,10 @@ func (tags DocTags) Sub(prefix string) (subTags DocTags) {
 	return
 }
 
-// Set устанавливает значение тега.
 func (tags DocTags) Set(tagName string, values ...string) {
 	tags[tagName] = strings.Join(values, ",")
 }
 
-// Value возвращает значение тега или значение по умолчанию.
 func (tags DocTags) Value(tagName string, defValue ...string) (value string) {
 
 	var found bool
@@ -179,7 +168,6 @@ func (tags DocTags) Value(tagName string, defValue ...string) (value string) {
 	return
 }
 
-// ValueInt возвращает значение тега как int или значение по умолчанию.
 func (tags DocTags) ValueInt(tagName string, defValue ...int) (value int) {
 
 	if len(defValue) != 0 {
@@ -193,7 +181,6 @@ func (tags DocTags) ValueInt(tagName string, defValue ...int) (value int) {
 	return
 }
 
-// ValueBool возвращает значение тега как bool или значение по умолчанию.
 func (tags DocTags) ValueBool(tagName string, defValue ...bool) (value bool) {
 
 	if len(defValue) != 0 {
@@ -207,7 +194,6 @@ func (tags DocTags) ValueBool(tagName string, defValue ...bool) (value bool) {
 	return
 }
 
-// ToKeys преобразует значение тега в map[string]int, используя разделитель.
 func (tags DocTags) ToKeys(tagName, separator string, defValue ...string) map[string]int {
 	slice := strings.Split(tags.Value(tagName, defValue...), separator)
 	m := make(map[string]int)
@@ -217,7 +203,6 @@ func (tags DocTags) ToKeys(tagName, separator string, defValue ...string) map[st
 	return m
 }
 
-// ToMap преобразует значение тега в map[string]string.
 func (tags DocTags) ToMap(tagName, separator, splitter string, defValue ...string) (m map[string]string) {
 
 	m = make(map[string]string)

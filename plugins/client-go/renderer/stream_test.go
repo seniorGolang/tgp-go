@@ -134,13 +134,16 @@ func TestRenderServiceClient_GeneratesWebSocketStream(t *testing.T) {
 		t.Fatalf("read stream.go: %v", err)
 	}
 	helperSrc := string(helpers)
-	if !strings.Contains(helperSrc, "func (cli *Client) httpURL(path string, query url.Values) (resolved string)") {
+	if !strings.Contains(helperSrc, "func (cli *Client) httpURL(rawPath string, escapedPath string, query url.Values) (resolved string)") {
 		t.Fatalf("stream helpers must define httpURL:\n%s", helperSrc)
 	}
-	if !strings.Contains(helperSrc, "parsed.Path = joinEndpointPath(parsed.Path, path)") {
-		t.Fatalf("httpURL must join endpoint path with stream route:\n%s", helperSrc)
+	if !strings.Contains(helperSrc, "parsed.Path = joinEndpointPath(parsed.Path, rawPath)") {
+		t.Fatalf("httpURL must join endpoint path with raw stream route:\n%s", helperSrc)
 	}
-	if !strings.Contains(helperSrc, "cli.httpURL(streamPath, query)") {
+	if !strings.Contains(helperSrc, "parsed.RawPath = joinEndpointPath(parsed.RawPath, escapedPath)") {
+		t.Fatalf("httpURL must keep the escaped path in RawPath to avoid double encoding:\n%s", helperSrc)
+	}
+	if !strings.Contains(helperSrc, "cli.httpURL(rawPath, escapedPath, query)") {
 		t.Fatalf("wsURL must delegate path join to httpURL:\n%s", helperSrc)
 	}
 	for _, fragment := range []string{
@@ -207,11 +210,11 @@ func TestRenderServiceClient_SkipsImplicitDialAndDropsSyncResults(t *testing.T) 
 		t.Fatalf("read: %v", err)
 	}
 	source := string(content)
-	if !strings.Contains(source, "func (cli *ClientLive) Subscribe(ctx context.Context, symbol string) (ticks <-chan string, err error)") {
-		t.Fatalf("expected client signature without locale/count, got:\n%s", source)
+	if !strings.Contains(source, "func (cli *ClientLive) Subscribe(ctx context.Context, symbol string) (ticks <-chan string, count int, err error)") {
+		t.Fatalf("expected client signature with count, got:\n%s", source)
 	}
-	if !strings.Contains(source, "func (cli *ClientLive) SubscribeSSE(ctx context.Context, symbol string) (ticks <-chan string, status <-chan string, errs <-chan error, err error)") {
-		t.Fatalf("SSE variant signature must carry status and errs channels:\n%s", source)
+	if !strings.Contains(source, "func (cli *ClientLive) SubscribeSSE(ctx context.Context, symbol string) (ticks <-chan string, count int, status <-chan string, errs <-chan error, err error)") {
+		t.Fatalf("SSE variant signature must carry count, status and errs channels:\n%s", source)
 	}
 	if strings.Contains(source, "locale") {
 		t.Fatalf("implicit locale must not appear in client stream method:\n%s", source)
@@ -222,7 +225,7 @@ func TestRenderServiceClient_SkipsImplicitDialAndDropsSyncResults(t *testing.T) 
 	if !strings.Contains(source, `streamPath := "/api/v1/sse/live/subscribe"`) {
 		t.Fatalf("SSE path must keep http-prefix absolute route:\n%s", source)
 	}
-	if !strings.Contains(source, "cli.httpURL(streamPath, query)") {
+	if !strings.Contains(source, "cli.httpURL(streamPath, escapedPath, query)") {
 		t.Fatalf("SSE must resolve URL via httpURL:\n%s", source)
 	}
 	if strings.Contains(source, "cli.endpoint+streamPath") || strings.Contains(source, "cli.endpoint + streamPath") {
@@ -334,5 +337,76 @@ func TestRenderServiceClient_SSEStreamDeliversSubscribeError(t *testing.T) {
 	}
 	if status, items := strings.Index(source, "close(statusCh)"), strings.Index(source, "close(items)"); status < 0 || status > items {
 		t.Fatalf("close(statusCh) must precede close(items):\n%s", source)
+	}
+}
+
+func streamClientRender(t *testing.T) (source string) {
+
+	t.Helper()
+	project := &model.Project{
+		ModulePath: "example",
+		Types:      map[string]*model.Type{},
+		Contracts: []*model.Contract{
+			{
+				Name:        "Live",
+				PkgPath:     "example/live",
+				Annotations: tags.DocTags{model.TagServerWS: "", model.TagServerSSE: ""},
+				Methods: []*model.Method{
+					{
+						Name:        "Subscribe",
+						Annotations: tags.DocTags{model.TagStream: model.StreamModeServer, model.TagSSEPath: "/sse/live/subscribe"},
+						Args: []*model.Variable{
+							{Name: "ctx", TypeID: "context:Context"},
+							{Name: "symbol", TypeID: "string"},
+						},
+						Results: []*model.Variable{
+							{Name: "ticks", ChanOf: &model.TypeRef{TypeID: "string"}, ChanDirection: 2},
+							{Name: "count", TypeID: "int"},
+							{Name: "err", TypeID: "error"},
+						},
+					},
+				},
+			},
+		},
+	}
+	dir := filepath.Join(t.TempDir(), "client")
+	renderer := NewClientRenderer(project, dir, "example", "client")
+	if err := renderer.RenderPathHelpers(); err != nil {
+		t.Fatalf("RenderPathHelpers: %v", err)
+	}
+	if err := renderer.RenderStreamHelpers(); err != nil {
+		t.Fatalf("RenderStreamHelpers: %v", err)
+	}
+	if err := renderer.RenderServiceClient(project.Contracts[0]); err != nil {
+		t.Fatalf("RenderServiceClient: %v", err)
+	}
+	content, err := os.ReadFile(filepath.Join(dir, "live-client.go"))
+	if err != nil {
+		t.Fatalf("read generated client: %v", err)
+	}
+	return string(content)
+}
+
+func TestRenderStreamWS_ClosesConnOnErrorPaths(t *testing.T) {
+
+	source := streamClientRender(t)
+	if !strings.Contains(source, "defer func() {") || !strings.Contains(source, "if err != nil {") || !strings.Contains(source, "_ = conn.Close()") {
+		t.Fatalf("Subscribe must close conn on any post-dial error path:\n%s", source)
+	}
+	dialIdx := strings.Index(source, "cli.webSocketDialer.DialContext")
+	deferIdx := strings.Index(source, "defer func() {")
+	if dialIdx < 0 || deferIdx < dialIdx || !strings.Contains(source, "for {") {
+		t.Fatalf("close-on-error defer must follow dial and precede the ack loop:\n%s", source)
+	}
+}
+
+func TestRenderStreamSSE_StatusDropAndPreAckError(t *testing.T) {
+
+	source := streamClientRender(t)
+	if !strings.Contains(source, `case statusCh <- comment:`) || !strings.Contains(source, "default:") {
+		t.Fatalf("status send must be non-blocking with drop:\n%s", source)
+	}
+	if !strings.Contains(source, `errors.New("SSE stream ended before ack")`) {
+		t.Fatalf("clean EOF before ack must reach errCh:\n%s", source)
 	}
 }

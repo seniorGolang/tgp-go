@@ -188,3 +188,27 @@ func TestBuildSliceCSVExpr_NonStringElements(t *testing.T) {
 		t.Fatalf("must not Sprint whole slice:\n%s", source)
 	}
 }
+
+func TestBuildStringToType_SliceAppendsUnconditionally(t *testing.T) {
+
+	st := BuildStringToType(StringToTypeConfig{
+		Project: &model.Project{Types: map[string]*model.Type{}},
+		From:    Id("_ids_"),
+		Arg: &model.Variable{
+			Name:    "ids",
+			TypeID:  "int64",
+			IsSlice: true,
+		},
+		ID:        Id("ids"),
+		FieldType: testFieldType,
+		AddImport: func(_ string, _ string) {},
+		JSONPkg:   "encoding/json",
+	})
+	source := renderCode(t, st)
+	if strings.Contains(source, "if err == nil") {
+		t.Fatalf("slice decode must append unconditionally (ErrBody returns on error), got:\n%s", source)
+	}
+	if !strings.Contains(source, "result = append(result, elem)") {
+		t.Fatalf("expected unconditional append after strict parse, got:\n%s", source)
+	}
+}

@@ -4,13 +4,11 @@ package renderer
 
 import (
 	"fmt"
-	"go/format"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 
-	"tgp/internal/generated"
 	kafkaruntime "tgp/internal/kafka"
 	"tgp/internal/model"
 )
@@ -64,12 +62,12 @@ func (r *Renderer) Render() (err error) {
 		return err
 	}
 	if r.hasAnnotation(model.TagMetrics) {
-		if err := r.write("metrics.go", r.metricsSource()); err != nil {
+		if err := r.renderMetrics(); err != nil {
 			return err
 		}
 	}
 	if r.hasAnnotation(model.TagTrace) {
-		if err := r.write("tracing.go", r.tracingSource()); err != nil {
+		if err := r.renderTracing(); err != nil {
 			return err
 		}
 	}
@@ -104,16 +102,6 @@ func (r *Renderer) hasAnnotation(tag string) (found bool) {
 		}
 	}
 	return false
-}
-
-func (r *Renderer) write(name string, source string) (err error) {
-
-	source = generated.ByToolGatewayComment + source
-	var formatted []byte
-	if formatted, err = format.Source([]byte(source)); err != nil {
-		return fmt.Errorf("format %s: %w", name, err)
-	}
-	return os.WriteFile(filepath.Join(r.outDir, name), formatted, 0o600)
 }
 
 func (r *Renderer) acks() (acks []string) {

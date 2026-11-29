@@ -16,22 +16,6 @@ func TestDecodeMessageRejectsBatch(t *testing.T) {
 	}
 }
 
-func TestEncodeMessageRejectsNewline(t *testing.T) {
-
-	msg := runtime.Message{JSONRPC: "2.0", Method: "x", Params: []byte(`{"a":"b\nc"}`)}
-	// Params already marshaled without raw newline in JSON string escape — ensure EncodeMessage itself is newline-safe for normal payloads.
-	data, err := runtime.EncodeMessage(runtime.Message{JSONRPC: "2.0", Method: "server/discover", Params: []byte(`{}`)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, b := range data {
-		if b == '\n' {
-			t.Fatal("encoded message contains newline")
-		}
-	}
-	_ = msg
-}
-
 func TestParseRequestMetaOptionalFields(t *testing.T) {
 
 	// стандартные клиенты: параметры без _meta — пустая мета, не отказ

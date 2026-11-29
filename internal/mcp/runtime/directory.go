@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 )
 
-// DirectoryListFunc — динамический resources/directory/read.
 type DirectoryListFunc func(ctx context.Context, uri string, cursor string, meta RequestMeta) (resources []Resource, nextCursor string, err error)
 
 func (s *Engine) handleDirectoryRead(ctx context.Context, msg Message, meta RequestMeta, emitter Emitter) (err error) {

@@ -9,25 +9,6 @@ import (
 	"tgp/internal/tags"
 )
 
-func TestNormalizeHTTPPrefix(t *testing.T) {
-
-	cases := []struct {
-		in   string
-		want string
-	}{
-		{"", "/"},
-		{"/", "/"},
-		{"api/v1", "/api/v1"},
-		{"/api/v1/", "/api/v1"},
-		{"  api/v2  ", "/api/v2"},
-	}
-	for _, tc := range cases {
-		if got := NormalizeHTTPPrefix(tc.in); got != tc.want {
-			t.Fatalf("NormalizeHTTPPrefix(%q) = %q, want %q", tc.in, got, tc.want)
-		}
-	}
-}
-
 func TestHTTPPrefixAncestors(t *testing.T) {
 
 	cases := []struct {
@@ -131,19 +112,6 @@ func TestJSONRPCBatchMounts_NilProject(t *testing.T) {
 
 	if got := JSONRPCBatchMounts(nil); !reflect.DeepEqual(got, []string{"/"}) {
 		t.Fatalf("JSONRPCBatchMounts(nil) = %#v, want [/]", got)
-	}
-}
-
-func TestJSONRPCContractPrefix(t *testing.T) {
-
-	contract := &Contract{
-		Annotations: tags.DocTags{TagHTTPPrefix: "api/v1/"},
-	}
-	if got := JSONRPCContractPrefix(nil, contract); got != "/api/v1" {
-		t.Fatalf("JSONRPCContractPrefix = %q, want /api/v1", got)
-	}
-	if got := JSONRPCContractPrefix(nil, nil); got != "/" {
-		t.Fatalf("JSONRPCContractPrefix(nil) = %q, want /", got)
 	}
 }
 

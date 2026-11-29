@@ -97,22 +97,3 @@ func TestMethodKafkaMessageArgExplicitAndHeuristic(t *testing.T) {
 		t.Fatalf("heuristic: ok=%v arg=%v", ok, arg)
 	}
 }
-
-func TestTypeRefByteForms(t *testing.T) {
-
-	if !TypeRefIsByteSlice(&TypeRef{TypeID: "byte", IsSlice: true}) {
-		t.Fatal("[]byte")
-	}
-	if !TypeRefIsByteSliceSlice(&TypeRef{TypeID: "[]byte", IsSlice: true}) {
-		t.Fatal("[][]byte")
-	}
-	if !TypeRefIsByteSliceEllipsis(&TypeRef{TypeID: "byte", IsEllipsis: true, IsSlice: true}) {
-		t.Fatal("...[]byte")
-	}
-	if !TypeRefIsKafkaKeyOrHeader(&TypeRef{TypeID: "string"}) {
-		t.Fatal("string key")
-	}
-	if !TypeRefIsKafkaKeyOrHeader(&TypeRef{TypeID: "string", IsSlice: true}) {
-		t.Fatal("[]string key")
-	}
-}

@@ -18,7 +18,6 @@ func (r *Renderer) renderSubscriber() (err error) {
 	hasTrace := r.hasTrace()
 	hasLog := r.hasLog()
 
-	file.Comment("Client управляет единой consumer group Kafka.")
 	file.Type().Id("Client").StructFunc(func(group *Group) {
 		group.Id("log").Op("*").Qual("log/slog", "Logger")
 		group.Id("client").Op("*").Qual("github.com/twmb/franz-go/pkg/kgo", "Client")
@@ -43,6 +42,7 @@ func (r *Renderer) renderSubscriber() (err error) {
 	})
 	r.writeNew(file, hasMetrics, hasTrace, hasLog)
 	r.writeClose(file, hasMetrics)
+	r.writeSkippedRecordLog(file, hasLog)
 	r.writeRun(file, hasMetrics)
 	if hasMetrics {
 		r.writeLag(file)
@@ -52,7 +52,6 @@ func (r *Renderer) renderSubscriber() (err error) {
 
 func (r *Renderer) writeNew(file GoFile, hasMetrics bool, hasTrace bool, hasLog bool) {
 
-	file.Line().Comment("New создаёт подписчик Kafka.")
 	file.Func().Id("New").Params(Id("log").Op("*").Qual("log/slog", "Logger"), Id("options").Op("...").Id("Option")).Params(Id("client").Op("*").Id("Client"), Id("err").Error()).BlockFunc(func(group *Group) {
 		group.If(Id("log").Op("==").Nil()).Block(Return(Nil(), Qual("fmt", "Errorf").Call(Lit("kafka subscriber: log is required"))))
 		group.Id("setup").Op(":=").Id("defaultSetup").Call()
@@ -144,7 +143,6 @@ func (r *Renderer) writeNew(file GoFile, hasMetrics bool, hasTrace bool, hasLog 
 
 func (r *Renderer) writeClose(file GoFile, hasMetrics bool) {
 
-	file.Line().Comment("Close останавливает Run и закрывает клиент Kafka.")
 	file.Func().Params(Id("client").Op("*").Id("Client")).Id("Close").Params().BlockFunc(func(group *Group) {
 		group.If(Id("client").Op("==").Nil()).Block(Return())
 		group.Id("client").Dot("mu").Dot("Lock").Call()
@@ -174,7 +172,15 @@ func (r *Renderer) writeClose(file GoFile, hasMetrics bool) {
 						Id("client").Dot("client").Dot("CloseAllowingRebalance").Call(),
 						Id("forcedClose").Op("=").True(),
 					)
-					timed.Op("<-").Id("runDone")
+					// Повторное ожидание под тем же дедлайном: зависший в
+					// хендлере вызов не превращает Close в вечную блокировку.
+					timed.Id("second").Op(":=").Qual("time", "NewTimer").Call(Id("timeout"))
+					timed.Select().Block(
+						Case(Op("<-").Id("runDone")).Block(Id("second").Dot("Stop").Call()),
+						Case(Op("<-").Id("second").Dot("C")).Block(
+							Id("client").Dot("log").Dot("Error").Call(Lit("kafka subscriber Close: Run still not finished after forced close")),
+						),
+					)
 				}),
 			)
 		})
@@ -187,7 +193,6 @@ func (r *Renderer) writeClose(file GoFile, hasMetrics bool) {
 
 func (r *Renderer) writeRun(file GoFile, hasMetrics bool) {
 
-	file.Line().Comment("Run запускает цикл чтения до отмены контекста или ошибки.")
 	file.Func().Params(Id("client").Op("*").Id("Client")).Id("Run").Params(Id("ctx").Qual("context", "Context")).Params(Id("err").Error()).BlockFunc(func(group *Group) {
 		group.If(Id("client").Op("==").Nil().Op("||").Id("client").Dot("client").Op("==").Nil()).Block(Return(Qual("fmt", "Errorf").Call(Lit("kafka subscriber: client is nil"))))
 		group.Id("client").Dot("mu").Dot("Lock").Call()
@@ -322,4 +327,26 @@ func (r *Renderer) writeLag(file GoFile) {
 			Id("client").Dot("metrics").Dot("lag").Dot("WithLabelValues").Call(Id("offset").Dot("Topic"), Qual("strconv", "Itoa").Call(Int().Call(Id("offset").Dot("Partition")))).Dot("Set").Call(Float64().Call(Id("offset").Dot("Offset").Op("-").Id("position").Dot("Offset"))),
 		)),
 	)
+}
+
+// writeSkippedRecordLog — лог пропуска записи: декодирование детерминировано
+// (те же байты дадут ту же ошибку), попытки ничего не изменят — битая запись
+// логируется и пропускается сразу, батч продолжается.
+func (r *Renderer) writeSkippedRecordLog(file GoFile, hasLog bool) {
+
+	file.Func().Params(Id("client").Op("*").Id("Client")).Id("logSkippedRecord").
+		Params(Id("topic").String(), Id("record").Op("*").Qual("github.com/twmb/franz-go/pkg/kgo", "Record"), Id("err").Error()).BlockFunc(func(group *Group) {
+		if hasLog {
+			group.If(Id("client").Dot("log").Op("!=").Nil()).Block(
+				Id("client").Dot("log").Dot("Error").Call(
+					Lit("kafka record skipped: decode failed"),
+					Lit("topic"), Id("topic"),
+					Lit("partition"), Id("record").Dot("Partition"),
+					Lit("offset"), Id("record").Dot("Offset"),
+					Lit("error"), Id("err"),
+				),
+			)
+		}
+		group.Return()
+	})
 }

@@ -99,7 +99,8 @@ func (g *generator) generateWebSocketPath(paths map[string]types.Path, contract 
 	g.registerStruct(requestName, contract.PkgPath, method, args, contentJSON, true)
 	wireMethod := model.JSONRPCWireMethod(contract.Name, method.Name)
 	methodBlock := fmt.Sprintf("%s (`%s`): %s", method.Name, wireMethod, strings.TrimSpace(descriptionFromMethod(method))) //nolint:gocritic // OpenAPI description markdown, not Go quoting
-	wsPath := model.ContractWSPath(g.project, contract)
+	rawWSPath := model.ContractWSPath(g.project, contract)
+	wsPath := pathParamColonToBraces(rawWSPath)
 	pathValue := paths[wsPath]
 	if pathValue.Get == nil {
 		pathValue.Get = &types.Operation{
@@ -113,6 +114,9 @@ func (g *generator) generateWebSocketPath(paths map[string]types.Path, contract 
 		}
 	} else {
 		pathValue.Get.Description += "\n\n" + methodBlock
+	}
+	if len(pathValue.Parameters) == 0 {
+		pathValue.Parameters = g.pathItemParameters(rawWSPath, contract, method)
 	}
 	paths[wsPath] = pathValue
 }
@@ -131,7 +135,47 @@ func (g *generator) generateSSEPath(paths map[string]types.Path, contract *model
 			"200": {Description: "Event stream", Content: types.Content{"text/event-stream": {Schema: types.Schema{Type: typeString}}}},
 		},
 	}
-	paths[model.MethodSSEPath(g.project, contract, method)] = types.Path{Post: operation}
+	rawSSEPath := model.MethodSSEPath(g.project, contract, method)
+	openAPIPath := pathParamColonToBraces(rawSSEPath)
+	pathValue := paths[openAPIPath]
+	pathValue.Post = operation
+	if len(pathValue.Parameters) == 0 {
+		pathValue.Parameters = g.pathItemParameters(rawSSEPath, contract, method)
+	}
+	paths[openAPIPath] = pathValue
+}
+
+// pathItemParameters — path-item параметры шаблонных сегментов (":room" →
+// {room}); сегмент без совпавшего аргумента метода — строка (fallback), чтобы
+// спека оставалась валидной по OAS 3.0.
+func (g *generator) pathItemParameters(httpPath string, contract *model.Contract, method *model.Method) (parameters []types.Parameter) {
+
+	pathParts := strings.SplitSeq(httpPath, "/")
+	for part := range pathParts {
+		paramName, ok := strings.CutPrefix(part, ":")
+		if !ok {
+			continue
+		}
+		param := types.Parameter{
+			In:       paramPath,
+			Name:     paramName,
+			Required: true,
+			Schema:   types.Schema{Type: typeString},
+		}
+		for _, arg := range method.Args {
+			if types.ToLowerCamel(arg.Name) != paramName && arg.Name != paramName {
+				continue
+			}
+			effective := model.EffectiveVariable(method, arg)
+			if schemaPtr := g.variableToSchema(effective, contract.PkgPath, true); schemaPtr != nil {
+				param.Schema = *schemaPtr
+			}
+			param.Description = descriptionFromVariable(effective)
+			break
+		}
+		parameters = append(parameters, param)
+	}
+	return parameters
 }
 
 func streamNonChannelVariables(project *model.Project, variables []*model.Variable) (out []*model.Variable) {

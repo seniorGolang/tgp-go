@@ -66,9 +66,15 @@ func (src *jwtBearer) TokenContext(ctx context.Context) (token *oauth2.Token, er
 
 func fetchToken(ctx context.Context, tokenURL string, form url.Values) (token *oauth2.Token, err error) {
 
-	client := oauth2.NewClient(ctx, nil)
+	
+	request, requestErr := http.NewRequestWithContext(ctx, http.MethodPost, tokenURL, strings.NewReader(form.Encode()))
+	if requestErr != nil {
+		err = fmt.Errorf("token: build request: %w", requestErr)
+		return
+	}
+	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	var resp *http.Response
-	if resp, err = client.PostForm(tokenURL, form); err != nil {
+	if resp, err = oauth2.NewClient(ctx, nil).Do(request); err != nil {
 		err = fmt.Errorf("token: fetch: %w", err)
 		return
 	}

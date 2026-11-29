@@ -3,6 +3,9 @@
 package renderer
 
 import (
+	"fmt"
+	"log/slog"
+
 	"tgp/internal/model"
 	"tgp/plugins/client-ts/tsg"
 )
@@ -58,13 +61,22 @@ func (r *ClientRenderer) appendStreamExchangeTypes(contract *model.Contract, met
 	if !model.MethodIsStream(r.project, contract, method) {
 		return
 	}
-	if model.MethodStreamMode(r.project, contract, method) != model.StreamModeClient {
-		return
-	}
-	if len(r.resultsWithoutChannel(method)) <= 1 {
-		return
-	}
 	responseType := r.responseTypeName(contract, method)
+	switch model.MethodStreamMode(r.project, contract, method) {
+	case model.StreamModeClient:
+		// Результат читается streamWebSocketResult: именованный exchange-тип
+		// нужен только при нескольких non-chan результатах.
+		if len(r.resultsWithoutChannel(method)) <= 1 {
+			return
+		}
+	default:
+		// Server/bidi: ack-фрейм двухфазного протокола парсится в exchange-тип
+		// всегда, когда у метода есть non-chan результат(ы) — TAck-дженерик
+		// метода ссылается на него, импорт обязателен.
+		if len(r.resultsWithoutChannel(method)) == 0 {
+			return
+		}
+	}
 	if seenTypes[responseType] {
 		return
 	}
@@ -88,9 +100,81 @@ func (r *ClientRenderer) renderStreamMethods(grp *tsg.Group, contract *model.Con
 	}
 }
 
+// wsBlockedArg — |explicit header/cookie аргумент, недоставимый браузерным WebSocket.
+type wsBlockedArg struct {
+	argName string
+	place   string
+	key     string
+}
+
+// streamWSBlockedExplicitArgs — |explicit header/cookie аргументы ws-метода:
+// браузерный WebSocket API не поддерживает handshake-заголовки/куки (T-14).
+func (r *ClientRenderer) streamWSBlockedExplicitArgs(contract *model.Contract, method *model.Method) (blocked []wsBlockedArg) {
+
+	mappings := model.BuildHTTPArgMappings(r.project, contract, method)
+	for _, item := range mappings.HeaderItems {
+		if item.Mode != model.ArgModeExplicit || r.clientArgByName(contract, method, item.Arg) == nil {
+			continue
+		}
+		blocked = append(blocked, wsBlockedArg{argName: item.Arg, place: "http-headers", key: item.Key})
+	}
+	for _, item := range mappings.CookieItems {
+		if item.Mode != model.ArgModeExplicit || r.clientArgByName(contract, method, item.Arg) == nil {
+			continue
+		}
+		blocked = append(blocked, wsBlockedArg{argName: item.Arg, place: "http-cookies", key: item.Key})
+	}
+	return blocked
+}
+
+// renderStreamMethodThrow — ws-метод с |explicit header/cookie аргументами
+// превращается в throw: значение недоставимо, тихий query-fallback удалён (T-14).
+func (r *ClientRenderer) renderStreamMethodThrow(contract *model.Contract, method *model.Method, name string, blocked []wsBlockedArg) (stmt *tsg.Statement) {
+
+	for _, item := range blocked {
+		slog.Warn("ws method cannot deliver explicit credential: browser WebSocket API does not support handshake headers/cookies",
+			slog.String("contract", contract.Name),
+			slog.String("method", method.Name),
+			slog.String("arg", item.argName),
+			slog.String("key", item.key))
+	}
+	first := blocked[0]
+	message := fmt.Sprintf("method %q cannot deliver explicit argument %q (from %s %q): browser WebSocket API does not support handshake headers/cookies",
+		model.JSONRPCWireMethod(contract.Name, method.Name), first.argName, first.place, first.key)
+	if ssePath := model.MethodSSEPath(r.project, contract, method); ssePath != "" {
+		message += fmt.Sprintf("; use the SSE variant %q instead", name+"SSE")
+	}
+	clientArgs := r.streamClientArgs(contract, method)
+	// Сигнатура сохраняется, параметры помечаются префиксом _: тело — throw,
+	// значения не читаются, strict-tsc не считает их неиспользуемыми случайно.
+	params := tsg.NewStatement()
+	params.Params(func(pg *tsg.Group) {
+		for _, arg := range clientArgs {
+			pg.Add(tsg.NewStatement().ID("_" + tsSafeName(arg.Name)).Add(tsg.TypeFromString(": " + r.streamTSType(contract, method, &arg.TypeRef, true))))
+		}
+		pg.Add(tsg.NewStatement().ID("_signal").Optional().Add(tsg.TypeFromString(": AbortSignal")))
+		pg.Add(tsg.NewStatement().ID("_onReady").Optional().Add(tsg.TypeFromString(": () => void")))
+	})
+	_, element, _ := model.MethodStreamOutChan(r.project, method)
+	outType := r.streamTSType(contract, method, element, false)
+	returnType := tsg.NewStatement().ID("AsyncGenerator").Generic(outType)
+	methodNameTS := r.lcName(name)
+	stmt = tsg.NewStatement()
+	stmt.Public()
+	stmt.AsyncGeneratorMethod(methodNameTS, params, returnType, func(mg *tsg.Group) {
+		mg.Throw(tsg.NewStatement().New("Error").Call(tsg.NewStatement().Lit(message)))
+	})
+	return stmt
+}
+
 func (r *ClientRenderer) renderStreamMethod(contract *model.Contract, method *model.Method, name string, websocket bool) (stmt *tsg.Statement) {
 
 	mode := model.MethodStreamMode(r.project, contract, method)
+	if websocket {
+		if blockedArgs := r.streamWSBlockedExplicitArgs(contract, method); len(blockedArgs) > 0 {
+			return r.renderStreamMethodThrow(contract, method, name, blockedArgs)
+		}
+	}
 	clientArgs := r.streamClientArgs(contract, method)
 	bodyArgs := r.argsForExchangeRequest(contract, method)
 	params := r.streamTSParams(contract, method, clientArgs, mode)
@@ -101,7 +185,7 @@ func (r *ClientRenderer) renderStreamMethod(contract *model.Contract, method *mo
 		rawPath = model.ContractWSPath(r.project, contract)
 	}
 	pathExpr := r.streamTSPathExpr(contract, method, rawPath)
-	queryExpr := r.streamTSQueryExpr(contract, method, websocket)
+	queryExpr := r.streamTSQueryExpr(contract, method)
 	headersExpr := r.streamTSHeadersExpr(contract, method)
 	methodNameTS := r.lcName(name)
 
@@ -133,6 +217,42 @@ func (r *ClientRenderer) renderStreamMethod(contract *model.Contract, method *mo
 		in, _, _ := model.MethodStreamInChan(r.project, method)
 		inputArg = tsSafeName(in.Name)
 	}
+	// Ack: non-chan результаты подписки приходят в первом result-фрейме
+	// (двухфазный протокол Go-клиента) и возвращаются значением генератора.
+	if ackResults := r.resultsWithoutChannel(method); len(ackResults) > 0 {
+		ackType := r.responseTypeName(contract, method)
+		returnType := tsg.NewStatement().ID("AsyncGenerator").Generic(outType, r.streamTSResultType(contract, method))
+		unpack := r.streamAckReturnExpr(contract, method, ackResults[0])
+		stmt.AsyncGeneratorMethod(methodNameTS, params, returnType, func(mg *tsg.Group) {
+			if websocket {
+				addStreamMethodLocals(mg, paramsObject, pathExpr, queryExpr, nil)
+				mg.Add(tsg.NewStatement().Const("ack").Op("=").YieldStar(tsg.NewStatement().This().Dot("streamWebSocket").Generic(outType, ackType).Call(
+					tsg.NewStatement().ID("streamPath"),
+					tsg.NewStatement().Lit(methodName),
+					tsg.NewStatement().ID("params"),
+					tsg.NewStatement().ID(inputArg),
+					tsg.NewStatement().ID("query"),
+					tsg.NewStatement().ID("signal"),
+					tsg.NewStatement().ID("onReady"),
+					tsg.NewStatement().Lit(true),
+				)).Semicolon())
+				mg.Return(unpack)
+				return
+			}
+			addStreamMethodLocals(mg, paramsObject, pathExpr, queryExpr, headersExpr)
+			mg.Add(tsg.NewStatement().Const("ack").Op("=").YieldStar(tsg.NewStatement().This().Dot("streamSSE").Generic(outType, ackType).Call(
+				tsg.NewStatement().ID("streamPath"),
+				tsg.NewStatement().Lit(methodName),
+				tsg.NewStatement().ID("params"),
+				tsg.NewStatement().ID("query"),
+				tsg.NewStatement().ID("extraHeaders"),
+				tsg.NewStatement().ID("signal"),
+				tsg.NewStatement().ID("onReady"),
+			)).Semicolon())
+			mg.Return(unpack)
+		})
+		return stmt
+	}
 	returnType := tsg.NewStatement().ID("AsyncGenerator").Generic(outType)
 	stmt.AsyncGeneratorMethod(methodNameTS, params, returnType, func(mg *tsg.Group) {
 		if websocket {
@@ -145,6 +265,7 @@ func (r *ClientRenderer) renderStreamMethod(contract *model.Contract, method *mo
 				tsg.NewStatement().ID("query"),
 				tsg.NewStatement().ID("signal"),
 				tsg.NewStatement().ID("onReady"),
+				tsg.NewStatement().Lit(false),
 			), func(fg *tsg.Group) {
 				fg.Yield(tsg.NewStatement().ID("item"))
 			})
@@ -201,7 +322,7 @@ func (r *ClientRenderer) streamTSPathExpr(contract *model.Contract, method *mode
 	return expr
 }
 
-func (r *ClientRenderer) streamTSQueryExpr(contract *model.Contract, method *model.Method, websocket bool) (expr *tsg.Statement) {
+func (r *ClientRenderer) streamTSQueryExpr(contract *model.Contract, method *model.Method) (expr *tsg.Statement) {
 
 	implicit := model.HTTPImplicitArgSet(model.BuildHTTPArgMappings(r.project, contract, method))
 	fields := make([]*tsg.Statement, 0)
@@ -213,27 +334,6 @@ func (r *ClientRenderer) streamTSQueryExpr(contract *model.Contract, method *mod
 			continue
 		}
 		fields = append(fields, streamStringField(key, argName))
-	}
-	if websocket {
-		// Browser WebSocket cannot set custom headers/cookies; mirror them as query for WS upgrade fallback.
-		for argName, headerName := range model.HTTPHeaderArgMapForRequest(r.project, contract, method) {
-			if _, skip := implicit[argName]; skip {
-				continue
-			}
-			if r.clientArgByName(contract, method, argName) == nil {
-				continue
-			}
-			fields = append(fields, streamStringField(headerName, argName))
-		}
-		for argName, cookieName := range model.HTTPCookieArgMapForRequest(r.project, contract, method) {
-			if _, skip := implicit[argName]; skip {
-				continue
-			}
-			if r.clientArgByName(contract, method, argName) == nil {
-				continue
-			}
-			fields = append(fields, streamStringField(cookieName, argName))
-		}
 	}
 	if len(fields) == 0 {
 		return tsg.NewStatement().ID(typeUndefined)
@@ -362,4 +462,18 @@ func (r *ClientRenderer) clientArgByName(contract *model.Contract, method *model
 		}
 	}
 	return nil
+}
+
+// streamAckReturnExpr — распаковка ack-результата подписки в возвращаемое
+// значение генератора; зеркально форме exchange-типа: inline-single/встроенный
+// одиночный результат — сам ack, иначе поле именованного результата.
+func (r *ClientRenderer) streamAckReturnExpr(contract *model.Contract, method *model.Method, result *model.Variable) (expr *tsg.Statement) {
+
+	if model.IsAnnotationSet(r.project, contract, method, nil, model.TagHTTPEnableInlineSingle) ||
+		model.ResultFieldEmbedded(r.project, contract, method, result) {
+		expr = tsg.NewStatement().ID("ack")
+		return expr
+	}
+	expr = tsg.NewStatement().ID("ack").Dot(tsSafeName(result.Name))
+	return expr
 }

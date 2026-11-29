@@ -14,11 +14,9 @@ import (
 )
 
 const (
-	// DefaultSSEHeartbeat — интервал SSE comment keepalive для idle-соединений.
 	DefaultSSEHeartbeat = 15 * time.Second
 )
 
-// WriteSSEError пишет JSON-RPC error как SSE data:-событие.
 func WriteSSEError(writer *bufio.Writer, id json.RawMessage, err error, beforeWrite func() error) (writeErr error) {
 
 	if err == nil {
@@ -28,13 +26,11 @@ func WriteSSEError(writer *bufio.Writer, id json.RawMessage, err error, beforeWr
 	return WriteSSEBuf(writer, errorMessage(id, code, message), beforeWrite)
 }
 
-// OpenSSE немедленно открывает SSE-поток (первый chunk + flush).
 func OpenSSE(writer *bufio.Writer, beforeWrite func() error) (err error) {
 
 	return WriteSSEComment(writer, "connected", beforeWrite)
 }
 
-// WriteSSEBuf пишет SSE data:-событие с JSON-RPC payload и flush.
 func WriteSSEBuf(writer *bufio.Writer, msg Message, beforeWrite func() error) (err error) {
 
 	if beforeWrite != nil {
@@ -55,7 +51,6 @@ func WriteSSEBuf(writer *bufio.Writer, msg Message, beforeWrite func() error) (e
 	return writer.Flush()
 }
 
-// WriteSSEComment пишет SSE comment (keepalive) и flush.
 func WriteSSEComment(writer *bufio.Writer, comment string, beforeWrite func() error) (err error) {
 
 	if beforeWrite != nil {
@@ -69,7 +64,6 @@ func WriteSSEComment(writer *bufio.Writer, comment string, beforeWrite func() er
 	return writer.Flush()
 }
 
-// PumpSSEServerStreamTyped читает out, шлёт chunks и final result; heartbeat в том же select.
 func PumpSSEServerStreamTyped[T any](ctx context.Context, writer *bufio.Writer, id json.RawMessage, out <-chan T, final json.RawMessage, heartbeat time.Duration, beforeWrite func() error) (err error) {
 
 	var ticker *time.Ticker
@@ -114,7 +108,6 @@ func PumpSSEServerStreamTyped[T any](ctx context.Context, writer *bufio.Writer, 
 	}
 }
 
-// WriteSSE пишет одно SSE-событие с JSON-RPC notification payload.
 func WriteSSE(w http.ResponseWriter, flusher http.Flusher, msg Message) (err error) {
 
 	if msg.Version == "" {
@@ -131,7 +124,6 @@ func WriteSSE(w http.ResponseWriter, flusher http.Flusher, msg Message) (err err
 	return
 }
 
-// ServeSSEServerStream открывает server-stream: шлёт chunks из out, затем final result.
 func ServeSSEServerStream(ctx context.Context, w http.ResponseWriter, id json.RawMessage, out <-chan json.RawMessage, final json.RawMessage) (err error) {
 
 	flusher, ok := w.(http.Flusher)
@@ -183,7 +175,6 @@ func ServeSSEServerStream(ctx context.Context, w http.ResponseWriter, id json.Ra
 	}
 }
 
-// DecodeSSEMessages читает SSE data: lines как JSON-RPC Message.
 func DecodeSSEMessages(r io.Reader, emit func(msg Message) error) (err error) {
 
 	scanner := bufio.NewScanner(r)

@@ -65,12 +65,12 @@ func (r *Renderer) RenderAll() (err error) {
 		return
 	}
 	if r.hasMetrics() {
-		if err = writeSource(r.outDir, "metrics.go", r.metricsSource()); err != nil {
+		if err = r.renderMetrics(); err != nil {
 			return
 		}
 	}
 	if r.hasTrace() {
-		if err = writeSource(r.outDir, "tracing.go", r.tracingSource()); err != nil {
+		if err = r.renderTracing(); err != nil {
 			return
 		}
 	}

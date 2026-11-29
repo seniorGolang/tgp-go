@@ -19,17 +19,6 @@ func (r *ClientRenderer) StreamingMultipartHelperTypes() *Statement {
 			Err().Op("=").Id("s").Dot("body").Dot("Close").Call(),
 		)),
 		Return(),
-	).Line().
-		Type().Id("bufferedPartReader").Struct(
-		Op("*").Qual(PackageBytes, "Reader"),
-		Id("shared").Op("*").Id("sharedMultipartCloser"),
-		Id("once").Qual(PackageSync, "Once"),
-	).Line().
-		Func().Params(Id("r").Op("*").Id("bufferedPartReader")).Id("Close").Params().Params(Err().Error()).Block(
-		Id("r").Dot("once").Dot("Do").Call(Func().Params().Block(
-			Err().Op("=").Id("r").Dot("shared").Dot("Close").Call(),
-		)),
-		Return(),
 	)
 }
 
@@ -129,38 +118,52 @@ func (r *ClientRenderer) httpMultipartResponseBody(contract *model.Contract, met
 		Id("body"): Id("httpResp").Dot("Body"),
 	})
 	st.Line()
-	st.Id("parts").Op(":=").Map(String()).Op("*").Qual(PackageBytes, "Buffer").Values()
-	st.Line()
+	// Каждая часть стримится в свою pipe без буферизации в памяти: pump читает
+	// multipart последовательно, потребители читают части параллельно потоку.
+	pipesDict := Dict{}
 	for _, res := range streamResults {
 		partName := r.streamPartName(contract, method, res)
-		st.Id("parts").Index(Lit(partName)).Op("=").Op("&").Qual(PackageBytes, "Buffer").Values()
+		readName, writeName := ToLowerCamel(res.Name)+"Read", ToLowerCamel(res.Name)+"Write"
+		st.List(Id(readName), Id(writeName)).Op(":=").Qual(PackageIO, "Pipe").Call()
 		st.Line()
+		pipesDict[Lit(partName)] = Id(writeName)
 	}
-	st.For().Block(
-		List(Id("part"), Id("partErr")).Op(":=").Id("mr").Dot("NextPart").Call(),
-		If(Id("partErr").Op("==").Qual(PackageIO, "EOF")).Block(Break()),
-		If(Id("partErr").Op("!=").Nil()).Block(
-			Err().Op("=").Id("partErr"),
-			Id("_").Op("=").Id("sharedCloser").Dot("Close").Call(),
-			Return(),
-		),
-		If(Id("partBuffer").Op(":=").Id("parts").Index(Id("part").Dot("FormName").Call()).Op(";").Id("partBuffer").Op("!=").Nil()).Block(
-			If(List(Id("_"), Id("copyErr")).Op(":=").Qual(PackageIO, "Copy").Call(Id("partBuffer"), Id("part")).Op(";").Id("copyErr").Op("!=").Nil()).Block(
-				Err().Op("=").Id("copyErr"),
-				Id("_").Op("=").Id("part").Dot("Close").Call(),
-				Id("_").Op("=").Id("sharedCloser").Dot("Close").Call(),
+	st.Id("pipes").Op(":=").Map(String()).Op("*").Qual(PackageIO, "PipeWriter").Values(pipesDict)
+	st.Line()
+	st.Go().Func().Params().BlockFunc(func(gg *Group) {
+		gg.Var().Id("pumpErr").Error()
+		gg.Defer().Func().Params().BlockFunc(func(dg *Group) {
+			dg.For(List(Id("_"), Id("pipeWriter")).Op(":=").Range().Id("pipes")).Block(
+				Id("_").Op("=").Id("pipeWriter").Dot("CloseWithError").Call(Id("pumpErr")),
+			)
+			dg.Id("_").Op("=").Id("sharedCloser").Dot("Close").Call()
+		}).Call()
+		gg.For().BlockFunc(func(lg *Group) {
+			lg.List(Id("part"), Id("partErr")).Op(":=").Id("mr").Dot("NextPart").Call()
+			lg.If(Id("partErr").Op("==").Qual(PackageIO, "EOF")).Block(Return())
+			lg.If(Id("partErr").Op("!=").Nil()).Block(
+				Id("pumpErr").Op("=").Id("partErr"),
 				Return(),
-			),
-		),
-		Id("_").Op("=").Id("part").Dot("Close").Call(),
-	)
+			)
+			lg.If(Id("pipeWriter").Op(":=").Id("pipes").Index(Id("part").Dot("FormName").Call()).Op(";").Id("pipeWriter").Op("!=").Nil()).Block(
+				If(List(Id("_"), Id("copyErr")).Op(":=").Qual(PackageIO, "Copy").Call(Id("pipeWriter"), Id("part")).Op(";").Id("copyErr").Op("!=").Nil()).Block(
+					Id("pumpErr").Op("=").Id("copyErr"),
+					Id("_").Op("=").Id("part").Dot("Close").Call(),
+					Id("_").Op("=").Id("pipeWriter").Dot("CloseWithError").Call(Id("copyErr")),
+					Return(),
+				),
+				// Конец части — EOF именно её трубе: io.Pipe синхронна, и без
+				// закрытия читатель первой части ждёт вечность, пока насос
+				// стоит на записи в непрочитанную вторую (дедлок).
+				Id("_").Op("=").Id("pipeWriter").Dot("Close").Call(),
+			)
+			lg.Id("_").Op("=").Id("part").Dot("Close").Call()
+		})
+	}).Call()
 	st.Line()
 	for _, res := range streamResults {
-		partName := r.streamPartName(contract, method, res)
-		st.Id(ToLowerCamel(res.Name)).Op("=").Op("&").Id("bufferedPartReader").Values(Dict{
-			Id("Reader"): Qual(PackageBytes, "NewReader").Call(Id("parts").Index(Lit(partName)).Dot("Bytes").Call()),
-			Id("shared"): Id("sharedCloser"),
-		})
+		partName := ToLowerCamel(res.Name)
+		st.Id(ToLowerCamel(res.Name)).Op("=").Id(partName + "Read")
 		st.Line()
 	}
 	st.Return()

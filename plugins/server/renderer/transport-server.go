@@ -75,6 +75,9 @@ func (r *transportRenderer) renderServerImports(srcFile *GoFile) {
 	if r.hasWS() || r.hasSSE() {
 		srcFile.ImportName(PackageSyncAtomic, "atomic")
 	}
+	if r.hasWS() {
+		srcFile.ImportName(PackageFiberWebsocket, "websocket")
+	}
 
 	for _, contract := range r.contractsSorted() {
 		srcFile.ImportName(contract.PkgPath, filepath.Base(contract.PkgPath))
@@ -150,8 +153,13 @@ func (r *transportRenderer) renderServerFunctions(srcFile *GoFile) {
 		srcFile.Line().Add(r.withMetricsFunc())
 	}
 	if r.hasWS() {
+		srcFile.Line().Add(r.wsConnType())
 		srcFile.Line().Add(r.acquireWSFunc())
 		srcFile.Line().Add(r.releaseWSFunc())
+		srcFile.Line().Add(r.wsOriginMatchesFunc())
+	}
+	if r.hasWS() || r.hasSSE() {
+		srcFile.Line().Add(r.effectiveStreamWriteTimeoutFunc())
 	}
 	if r.hasSSE() {
 		srcFile.Line().Add(r.acquireSSEFunc())
@@ -204,7 +212,7 @@ func (r *transportRenderer) transportServerType() Code {
 		if r.hasJSONRPC() {
 			bg.Line().Id("maxBatchSize").Int()
 			bg.Id("maxParallelBatch").Int()
-			bg.Id("jsonRPCMethodMaps").Map(String()).Map(String()).Id("methodJsonRPC").Line()
+			bg.Id("jsonRPCBatch").Map(String()).Op("*").Id("batchDispatcher").Line()
 		}
 		if r.hasSSE() {
 			bg.Line().Id("sseHeartbeat").Qual(PackageTime, "Duration")
@@ -216,6 +224,7 @@ func (r *transportRenderer) transportServerType() Code {
 			bg.Id("maxWSConnections").Int()
 			bg.Id("maxWSMessageSize").Int64()
 			bg.Id("wsConnections").Qual(PackageSyncAtomic, "Int64")
+			bg.Id("wsOriginSame").Bool()
 		}
 		for _, contract := range r.contractsSorted() {
 			if model.IsAnnotationSet(r.project, contract, nil, nil, model.TagServerHTTP) ||
@@ -228,6 +237,9 @@ func (r *transportRenderer) transportServerType() Code {
 		}
 		bg.Line()
 		bg.Id("headerHandlers").Map(String()).Id("HeaderHandler")
+		// wire — отложенное связывание опций (Use/SetRoutes): опции выполняются
+		// один раз до fiber.New, тело исполняется после built-in middleware-цепочки.
+		bg.Id("wire").Index().Func().Params()
 		if r.hasBearerSecurity() {
 			bg.Id("auth").Op("*").Id("authenticator")
 			bg.Id("authChallenge").String()
@@ -366,8 +378,14 @@ func (r *transportRenderer) bearerMiddleware() Code {
 				)
 				ig.Return(Id("srv").Dot("denyBearer").Call(Id(VarNameFtx), Id("reason"), Id("subject")))
 			})
+			// clientID берётся из верифицированных claims, а не из заголовка
+			// до аутентификации (B-7); длинный/не-ASCII subject — в стабильный
+			// короткий тег, а не в общий бакет invalid.
 			bg.Id(VarNameFtx).Dot("SetContext").Call(
-				Qual(srvctxPkgPath, "WithCtx").Call(Id("out"), Qual(srvctxPkgPath, "Subject").Call(Id("subject"))),
+				Qual(srvctxPkgPath, "WithCtx").Call(
+					Qual(srvctxPkgPath, "WithCtx").Call(Id("out"), Qual(srvctxPkgPath, "Subject").Call(Id("subject"))),
+					Qual(srvctxPkgPath, "ClientID").Call(Id("srv").Dot("boundClientID").Call(Id("subjectClientID").Call(Id("subject")))),
+				),
 			)
 			bg.Return(Id(VarNameFtx).Dot("Next").Call())
 		}).Line().
@@ -410,6 +428,10 @@ func (r *transportRenderer) bearerMiddleware() Code {
 		})
 }
 
+// inFlightMiddleware — route-level мидлварь requests_in_flight: вызывается
+// из регистраций маршрутов, где ftx.Route() уже сопоставлен, и лейбл пути
+// достоверен; на app-level Use путь — псевдо-маршрут самого Use (fiber v3).
+// Nil-receiver допустим: маршруты без сервера (тесты каркаса) пропускают метрику.
 func (r *transportRenderer) inFlightMiddleware() Code {
 
 	srvctxPkgPath := r.pkgPath(r.outDir) + "/srvctx"
@@ -418,12 +440,13 @@ func (r *transportRenderer) inFlightMiddleware() Code {
 		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx")).
 		Params(Error()).
 		BlockFunc(func(bg *Group) {
-			bg.If(Id("srv").Dot("metrics").Op("!=").Nil()).BlockFunc(func(ig *Group) {
-				ig.Id("path").Op(":=").Id("metricRoutePath").Call(Id(VarNameFtx))
-				ig.Id("clientID").Op(":=").Qual(srvctxPkgPath, "GetClientID").Call(Id(VarNameFtx).Dot("Context").Call())
-				ig.Id("srv").Dot("metrics").Dot("RequestsInFlight").Dot("WithLabelValues").Call(Id("path"), Id("clientID")).Dot("Inc").Call()
-				ig.Defer().Id("srv").Dot("metrics").Dot("RequestsInFlight").Dot("WithLabelValues").Call(Id("path"), Id("clientID")).Dot("Dec").Call()
-			})
+			bg.If(Id("srv").Op("==").Nil().Op("||").Id("srv").Dot("metrics").Op("==").Nil()).Block(
+				Return(Id(VarNameFtx).Dot("Next").Call()),
+			)
+			bg.Id("path").Op(":=").Id("metricRoutePath").Call(Id(VarNameFtx))
+			bg.Id("clientID").Op(":=").Qual(srvctxPkgPath, "GetClientID").Call(Id(VarNameFtx).Dot("Context").Call())
+			bg.Id("srv").Dot("metrics").Dot("RequestsInFlight").Dot("WithLabelValues").Call(Id("path"), Id("clientID")).Dot("Inc").Call()
+			bg.Defer().Id("srv").Dot("metrics").Dot("RequestsInFlight").Dot("WithLabelValues").Call(Id("path"), Id("clientID")).Dot("Dec").Call()
 			bg.Return(Id(VarNameFtx).Dot("Next").Call())
 		})
 }
@@ -447,4 +470,17 @@ func (r *transportRenderer) requestDurationMiddleware() Code {
 			})
 			bg.Return(Id(VarNameFtx).Dot("Next").Call())
 		})
+}
+
+// wsOriginMatchesFunc — единая сверка непустого Origin с хостом (CSWSH);
+// вызывается из middleware до апгрейда и как close-fallback в serveWS.
+func (r *transportRenderer) wsOriginMatchesFunc() (c Code) {
+
+	return Func().Id("wsOriginMatches").
+		Params(Id("origin").String(), Id("host").String()).
+		Params(Id("ok").Bool()).
+		Block(
+			Id("originURL").Op(",").Err().Op(":=").Qual("net/url", "Parse").Call(Id("origin")),
+			Return(Err().Op("==").Nil().Op("&&").Qual(PackageStrings, "EqualFold").Call(Id("originURL").Dot("Host"), Id("host"))),
+		)
 }

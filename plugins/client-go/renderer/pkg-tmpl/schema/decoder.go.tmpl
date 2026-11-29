@@ -9,44 +9,37 @@ import (
 	"strings"
 )
 
-// NewDecoder returns a new Decoder.
 func NewDecoder() (d *Decoder) {
 
 	return &Decoder{cache: newCache()}
 }
 
-// Decoder decodes values from a map[string][]string to a struct.
 type Decoder struct {
 	cache             *cache
 	zeroEmpty         bool
 	ignoreUnknownKeys bool
 }
 
-// SetAliasTag changes the tag used to locate custom field aliases (e.g. "form").
 func (d *Decoder) SetAliasTag(tag string) {
 
 	d.cache.tag = tag
 }
 
-// ZeroEmpty sets whether empty string values set the field to zero.
 func (d *Decoder) ZeroEmpty(z bool) {
 
 	d.zeroEmpty = z
 }
 
-// IgnoreUnknownKeys sets whether unknown keys in the map are ignored.
 func (d *Decoder) IgnoreUnknownKeys(i bool) {
 
 	d.ignoreUnknownKeys = i
 }
 
-// RegisterConverter registers a converter function for a custom type.
 func (d *Decoder) RegisterConverter(value any, converterFunc Converter) {
 
 	d.cache.registerConverter(value, converterFunc)
 }
 
-// Decode decodes src into dst (pointer to struct). Keys may use dotted notation for nested fields.
 func (d *Decoder) Decode(dst any, src map[string][]string) (err error) {
 
 	v := reflect.ValueOf(dst)
@@ -360,7 +353,6 @@ type unmarshaler struct {
 	IsSliceElementPtr bool
 }
 
-// ConversionError is returned when a value cannot be converted to the target type.
 type ConversionError struct {
 	Key   string
 	Type  reflect.Type
@@ -382,7 +374,6 @@ func (e ConversionError) Error() (s string) {
 	return fmt.Sprintf("schema: error converting value for index %d of %q", e.Index, e.Key)
 }
 
-// UnknownKeyError is returned when a key in the map does not match a struct field.
 type UnknownKeyError struct {
 	Key string
 }
@@ -392,7 +383,6 @@ func (e UnknownKeyError) Error() (s string) {
 	return fmt.Sprintf("schema: invalid path %q", e.Key)
 }
 
-// EmptyFieldError is returned when a required field is empty.
 type EmptyFieldError struct {
 	Key string
 }
@@ -402,7 +392,6 @@ func (e EmptyFieldError) Error() (s string) {
 	return fmt.Sprintf("%v is empty", e.Key)
 }
 
-// MultiError holds multiple decoding errors.
 type MultiError map[string]error
 
 func (e MultiError) Error() (s string) {

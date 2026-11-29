@@ -325,12 +325,20 @@ func TestStreamTSPathExpr_replacesPathParams(t *testing.T) {
 	if !strings.Contains(pathExpr, `.split(":room").join(encodeURIComponent(String(room)))`) {
 		t.Fatalf("path must substitute :room, got %s", pathExpr)
 	}
-	queryExpr := renderer.streamTSQueryExpr(contract, method, true).String()
-	if !strings.Contains(queryExpr, "X-Map-Token") || !strings.Contains(queryExpr, "String(token)") {
-		t.Fatalf("ws query must mirror explicit header, got %s", queryExpr)
+	// T-14: query-fallback для |explicit кредов удалён — значение недоставимо.
+	queryExpr := renderer.streamTSQueryExpr(contract, method).String()
+	if queryExpr != "undefined" {
+		t.Fatalf("ws query must not mirror explicit header, got %s", queryExpr)
 	}
-	if renderer.streamTSQueryExpr(contract, method, false).String() != "undefined" {
+	if renderer.streamTSQueryExpr(contract, method).String() != "undefined" {
 		t.Fatalf("sse query without query args must be undefined")
+	}
+	methodStmt := renderer.renderStreamMethod(contract, method, "HeaderExplicit", true).String()
+	if !strings.Contains(methodStmt, `cannot deliver explicit argument \"token\"`) {
+		t.Fatalf("ws method with explicit header must throw, got %s", methodStmt)
+	}
+	if !strings.Contains(methodStmt, `http-headers \"X-Map-Token\"`) {
+		t.Fatalf("throw must name the annotated place and key, got %s", methodStmt)
 	}
 }
 

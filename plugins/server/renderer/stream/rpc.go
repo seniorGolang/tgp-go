@@ -25,11 +25,11 @@ const (
 	parseError             = -32700
 	invalidRequestError    = -32600
 	methodNotFoundError    = -32601
-	invalidParamsError     = -32602
+	InvalidParamsError     = -32602
 	internalError          = -32603
+	serverError            = -32000
 )
 
-// Message — JSON-RPC 2.0 envelope (streaming profile).
 type Message struct {
 	ID      json.RawMessage `json:"id,omitempty"`
 	Version string          `json:"jsonrpc"`
@@ -39,31 +39,26 @@ type Message struct {
 	Result  json.RawMessage `json:"result,omitempty"`
 }
 
-// Error — JSON-RPC error object.
 type Error struct {
 	Code    int    `json:"code"`
 	Message string `json:"message"`
 	Data    any    `json:"data,omitempty"`
 }
 
-// ChunkParams — params for $/stream notifications.
 type ChunkParams struct {
 	ID   json.RawMessage `json:"id"`
 	Seq  int64           `json:"seq"`
 	Item json.RawMessage `json:"item"`
 }
 
-// EndParams — params for $/stream.end.
 type EndParams struct {
 	ID json.RawMessage `json:"id"`
 }
 
-// CancelParams — params for $/cancel.
 type CancelParams struct {
 	ID json.RawMessage `json:"id"`
 }
 
-// Conn — duplex JSON message transport (WebSocket adapter).
 type Conn interface {
 	ReadJSON(v any) (err error)
 	WriteJSON(v any) (err error)
@@ -74,10 +69,8 @@ type writeDeadliner interface {
 	SetWriteDeadline(deadline time.Time) (err error)
 }
 
-// Handler обрабатывает открытие stream-RPC.
 type Handler func(ctx context.Context, req Message, sess *Session) (result json.RawMessage, err error)
 
-// Session — multiplex-сессия поверх одного соединения.
 type Session struct {
 	conn           Conn
 	handlers       map[string]Handler
@@ -105,9 +98,6 @@ func (st *openStream) claimFinal() (ok bool) {
 	return st.finalized.CompareAndSwap(false, true)
 }
 
-// NewSession создаёт session с картой method→handler.
-// maxOpenStreams ≤ 0 означает DefaultMaxOpenStreams.
-// writeTimeout ≤ 0 отключает write deadline.
 func NewSession(conn Conn, handlers map[string]Handler, maxOpenStreams int, writeTimeout time.Duration) (sess *Session) {
 
 	if maxOpenStreams <= 0 {
@@ -124,7 +114,6 @@ func NewSession(conn Conn, handlers map[string]Handler, maxOpenStreams int, writ
 	return
 }
 
-// Serve читает сообщения до закрытия соединения.
 func (s *Session) Serve(ctx context.Context) {
 
 	defer s.Close()
@@ -149,7 +138,63 @@ func (s *Session) Serve(ctx context.Context) {
 	}
 }
 
-// Close закрывает все потоки и соединение.
+type liveConn interface {
+	SetReadDeadline(deadline time.Time) (err error)
+	SetPongHandler(handler func(appData string) (err error))
+	WriteControl(code int, data []byte, deadline time.Time) (err error)
+}
+
+const (
+	pingControl = 0x9
+
+	DefaultPongWait = 60 * time.Second
+)
+
+func (s *Session) ServeLive(ctx context.Context, pongWait time.Duration) {
+
+	live, ok := s.conn.(liveConn)
+	if !ok {
+		s.Serve(ctx)
+		return
+	}
+	if pongWait <= 0 {
+		pongWait = DefaultPongWait
+	}
+	pingPeriod := pongWait / 2
+	if pingPeriod <= 0 {
+		pingPeriod = time.Second
+	}
+	if err := live.SetReadDeadline(time.Now().Add(pongWait)); err != nil {
+		return
+	}
+	live.SetPongHandler(func(string) (err error) {
+		return live.SetReadDeadline(time.Now().Add(pongWait))
+	})
+	stop := make(chan struct{})
+	defer close(stop)
+	go s.pingLoop(ctx, live, pingPeriod, stop)
+	s.Serve(ctx)
+}
+
+func (s *Session) pingLoop(ctx context.Context, live liveConn, period time.Duration, stop <-chan struct{}) {
+
+	ticker := time.NewTicker(period)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-stop:
+			return
+		case <-ticker.C:
+			if err := live.WriteControl(pingControl, nil, time.Now().Add(period)); err != nil {
+				s.Close()
+				return
+			}
+		}
+	}
+}
+
 func (s *Session) Close() {
 
 	if !s.closed.CompareAndSwap(false, true) {
@@ -234,6 +279,9 @@ func (s *Session) dispatch(ctx context.Context, msg Message) {
 		if !st.claimFinal() {
 			return
 		}
+		if errors.Is(err, context.Canceled) {
+			return
+		}
 		if err != nil {
 			code, message := publicRPCError(err)
 			_ = s.Write(errorMessage(msg.ID, code, message))
@@ -264,7 +312,6 @@ func (s *Session) handleChunk(msg Message) {
 	}
 }
 
-// enqueue кладёт item во входящий канал. overflow — буфер полон; ignored — поток закрыт/отменён.
 func (st *openStream) enqueue(item json.RawMessage) (overflow bool, ignored bool) {
 
 	st.inMu.Lock()
@@ -336,7 +383,6 @@ func (s *Session) handleCancel(msg Message) {
 	}
 }
 
-// Write сериализует сообщение в соединение.
 func (s *Session) Write(msg Message) (err error) {
 
 	if s.closed.Load() {
@@ -357,24 +403,42 @@ func (s *Session) Write(msg Message) (err error) {
 	return s.conn.WriteJSON(msg)
 }
 
-// publicRPCError возвращает код/сообщение, безопасные для клиента.
+type wireExternal interface {
+	ExternalError() error
+}
+
 func publicRPCError(err error) (code int, message string) {
 
+	var dual wireExternal
+	if errors.As(err, &dual) {
+
+		err = dual.ExternalError()
+		code = serverError
+	} else {
+		code = internalError
+	}
 	if rpcErr, ok := errors.AsType[*Error](err); ok {
 		return rpcErr.Code, rpcErr.Message
 	}
-	code = internalError
-	if coder, ok := err.(interface{ Code() int }); ok {
+	var coder interface{ Code() int }
+	if errors.As(err, &coder) {
 		code = coder.Code()
 	}
 	if code == internalError {
 		return internalError, "internal error"
 	}
-	message = err.Error()
-	return
+	return code, err.Error()
 }
 
-// SendChunk отправляет $/stream notification с item.
+func (s *Session) WriteResult(id json.RawMessage, value any) (err error) {
+
+	var raw json.RawMessage
+	if raw, err = MarshalResult(value); err != nil {
+		return
+	}
+	return s.Write(Message{ID: id, Version: Version, Result: raw})
+}
+
 func (s *Session) SendChunk(id json.RawMessage, item any) (err error) {
 
 	s.mu.Lock()
@@ -402,7 +466,6 @@ func (s *Session) SendChunk(id json.RawMessage, item any) (err error) {
 	return s.Write(Message{Version: Version, Method: MethodStream, Params: params})
 }
 
-// Incoming возвращает канал входных chunk'ов для stream id.
 func (s *Session) Incoming(id json.RawMessage) (items <-chan json.RawMessage, ok bool) {
 
 	s.mu.Lock()
@@ -414,7 +477,6 @@ func (s *Session) Incoming(id json.RawMessage) (items <-chan json.RawMessage, ok
 	return st.in, true
 }
 
-// PumpOut читает out и шлёт chunks, пока канал не закроется или ctx не отменится.
 func PumpOut(ctx context.Context, sess *Session, id json.RawMessage, out <-chan json.RawMessage) (err error) {
 
 	for {
@@ -432,7 +494,6 @@ func PumpOut(ctx context.Context, sess *Session, id json.RawMessage, out <-chan 
 	}
 }
 
-// PumpOutTyped читает типизированный канал и шлёт chunks.
 func PumpOutTyped[T any](ctx context.Context, sess *Session, id json.RawMessage, out <-chan T) (err error) {
 
 	for {
@@ -450,7 +511,6 @@ func PumpOutTyped[T any](ctx context.Context, sess *Session, id json.RawMessage,
 	}
 }
 
-// FeedIn типизирует входящие raw chunks в канал.
 func FeedIn[T any](ctx context.Context, raw <-chan json.RawMessage, dst chan<- T) (err error) {
 
 	defer close(dst)
@@ -487,7 +547,6 @@ func errorMessage(id json.RawMessage, code int, message string) (msg Message) {
 	}
 }
 
-// Error реализует error.
 func (e *Error) Error() (s string) {
 
 	if e == nil {
@@ -496,13 +555,11 @@ func (e *Error) Error() (s string) {
 	return e.Message
 }
 
-// EmptyResult — пустой JSON object result.
 func EmptyResult() (raw json.RawMessage) {
 
 	return json.RawMessage(`{}`)
 }
 
-// MarshalResult маршалит value в result.
 func MarshalResult(value any) (raw json.RawMessage, err error) {
 
 	if value == nil {

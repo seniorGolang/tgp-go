@@ -37,8 +37,7 @@ func (r *ClientRenderer) RenderJSONRPCClientClass(contract *model.Contract) (err
 	file.ImportNamed("./client", "Client")
 	if hasUnary {
 		file.ImportNamed("./jsonrpc/client", "JsonRpcClient")
-		file.ImportType("./jsonrpc/utils/jsonrpc", "JsonRpcCall", "JsonRpcParams", "ResponseRPC")
-		file.ImportType("./jsonrpc/utils/ts", "MapBatchResult")
+		file.ImportType("./jsonrpc/utils/jsonrpc", "JsonRpcCall", "JsonRpcParams", "ResponseRPC", "ID")
 		file.ImportType("./batch", "BatchRequest")
 	}
 
@@ -92,7 +91,7 @@ func (r *ClientRenderer) RenderJSONRPCClientClass(contract *model.Contract) (err
 			break
 		}
 	}
-	if hasDtoTypes {
+	if hasDtoTypes && r.contractHasClientMethods(contract) {
 		file.ImportAll(exchangePath, pkgDTO)
 	}
 	usedPkgs := r.collectUsedNamespacePackages(contract)
@@ -248,32 +247,49 @@ func namespaceFromTypeLink(link string) (pkg string) {
 	return strings.TrimSpace(before)
 }
 
+// contractHasClientMethods — есть ли у контракта методы клиента (JSON-RPC/WS/SSE):
+// пустой клиент не эмитит baseClient и dto-импорт (W-4).
+func (r *ClientRenderer) contractHasClientMethods(contract *model.Contract) (ok bool) {
+
+	for _, method := range contract.Methods {
+		if r.methodIsJSONRPC(contract, method) || model.MethodIsWS(r.project, contract, method) || model.MethodIsSSE(r.project, contract, method) {
+			return true
+		}
+	}
+	return false
+}
+
 func (r *ClientRenderer) renderJSONRPCClientClass(contract *model.Contract) (st *tsg.Statement) {
 	// Захват contract в замыкании: r.contract может меняться при обходе контрактов.
 	currentContract := contract
 
+	// Пустой клиент не эмитит неиспользуемые члены: baseClient появляется
+	// только при наличии методов (W-4).
+	hasMethods := r.contractHasClientMethods(currentContract)
+
 	stmt := tsg.NewStatement()
-	stmt.Comment(fmt.Sprintf("JSON-RPC client for %s service", contract.Name))
 	filteredSvcDocs := r.filterDocsComments(contract.Docs)
 	if len(filteredSvcDocs) > 0 {
 		stmt.Comment(strings.Join(filteredSvcDocs, "\n"))
 	}
 	stmt.Export().Class(contract.Name+"Client", func(grp *tsg.Group) {
-		grp.Add(tsg.NewStatement().Private().ID("baseClient").Colon().ID("Client").Semicolon())
+		if hasMethods {
+			grp.Add(tsg.NewStatement().Private().ID("baseClient").Colon().ID("Client").Semicolon())
+		}
 		if r.contractHasUnaryJSONRPC(contract) {
 			grp.Add(tsg.NewStatement().Private().ID("client").Colon().ID("JsonRpcClient").Semicolon())
 		}
 		grp.Line()
 
-		constructor := tsg.NewStatement()
-		constructor.Comment(fmt.Sprintf("Creates a new JSON-RPC client for %s service", contract.Name))
 		constructorStmt := tsg.NewStatement()
 		constructorStmt.ID("constructor")
 		constructorStmt.Params(func(cg *tsg.Group) {
 			cg.Add(tsg.NewStatement().ID("_baseClient").Colon().ID("Client"))
 		})
 		constructorStmt.Block(func(cg *tsg.Group) {
-			cg.Add(tsg.NewStatement().This().Dot("baseClient").Op("=").ID("_baseClient").Semicolon())
+			if hasMethods {
+				cg.Add(tsg.NewStatement().This().Dot("baseClient").Op("=").ID("_baseClient").Semicolon())
+			}
 			if r.contractHasUnaryJSONRPC(contract) {
 				cg.Add(tsg.NewStatement().This().Dot("client").Op("=").ID("_baseClient").Dot("getRpcClient").Call().Semicolon())
 			}
@@ -329,8 +345,6 @@ func (r *ClientRenderer) renderJSONRPCMethod(grp *tsg.Group, contract *model.Con
 	filteredDocs := r.filterDocsComments(method.Docs)
 	if len(filteredDocs) > 0 {
 		grp.Comment(strings.Join(filteredDocs, "\n"))
-	} else {
-		grp.Comment(fmt.Sprintf("Calls %s.%s method", contract.Name, method.Name))
 	}
 
 	args := r.argsForExchangeRequest(contract, method)
@@ -429,8 +443,6 @@ func (r *ClientRenderer) renderJSONRPCRequestMethod(grp *tsg.Group, contract *mo
 	filteredDocs := r.filterDocsComments(method.Docs)
 	if len(filteredDocs) > 0 {
 		grp.Comment(strings.Join(filteredDocs, "\n"))
-	} else {
-		grp.Comment(fmt.Sprintf("Creates a RequestRPC for %s.%s method", contract.Name, method.Name))
 	}
 
 	args := r.argsForExchangeRequest(contract, method)
@@ -586,31 +598,24 @@ func (r *ClientRenderer) renderJSONRPCRequestMethod(grp *tsg.Group, contract *mo
 
 func (r *ClientRenderer) renderJSONRPCBatchMethod(grp *tsg.Group, _contract *model.Contract) {
 
-	grp.Comment("Executes a batch of JSON-RPC requests")
-	grp.Comment("@param calls - Array of JSON-RPC calls to execute")
-
-	genericParams := tsg.NewStatement()
-	genericParams.Generic("Calls extends readonly JsonRpcCall<JsonRpcParams>[]")
-
 	methodParams := tsg.NewStatement()
 	methodParams.Params(func(pg *tsg.Group) {
-		pg.Add(tsg.NewStatement().ID("calls").Colon().ID("Calls"))
+		pg.Add(tsg.NewStatement().ID("calls").Colon().Add(tsg.TypeFromString("readonly JsonRpcCall<JsonRpcParams>[]")))
 	})
 
+	// Рантайм-значение callBatch — Map<ID, ResponseRPC> | null; тип-ложь
+	// MapBatchResult<Calls> (кортеж вызовов вместо результатов) удалён.
 	returnType := tsg.NewStatement()
-	returnType.ID("MapBatchResult").Generic("Calls")
+	returnType.Nullable(tsg.NewStatement().ID("Map").Generic("ID", "ResponseRPC"))
 
 	methodStmt := tsg.NewStatement()
-	methodStmt.AsyncMethodWithGeneric("execBatch", genericParams, methodParams, returnType, func(mg *tsg.Group) {
+	methodStmt.AsyncMethodWithGeneric("execBatch", nil, methodParams, returnType, func(mg *tsg.Group) {
 		mg.Return(
 			tsg.NewStatement().
 				This().
 				Dot("client").
 				Dot("callBatch").
-				Call(tsg.NewStatement().ID("calls")).
-				Op("as").
-				ID("MapBatchResult").
-				Generic("Calls"),
+				Call(tsg.NewStatement().ID("calls")),
 		)
 	})
 	grp.Add(methodStmt)

@@ -209,10 +209,13 @@ func GetSerializationFormatForTypeID(typeID string, project *model.Project) (ope
 		}
 	}
 
-	return
+	// Внешний именованный тип (например, алиас token.Code) не найден в
+	// реестре — консервативно типизируем его строкой: items в OpenAPI не
+	// остаются пустыми (A-2).
+	return typeString, ""
 }
 
-func GetSerializationFormat(typ *model.Type, _project *model.Project) (openAPIType string, format string) {
+func GetSerializationFormat(typ *model.Type, project *model.Project) (openAPIType string, format string) {
 
 	if typ.ImportPkgPath == pkgTime && typ.TypeName == typeTime {
 		return typeString, "date-time"
@@ -228,6 +231,26 @@ func GetSerializationFormat(typ *model.Type, _project *model.Project) (openAPITy
 
 	if containsString(typ.ImplementsInterfaces, interfaceMarshaler) {
 		return typeString, ""
+	}
+
+	// Именованный тип с базовым kind (`type Code string`) сериализуется как
+	// сам базовый тип: пустой OpenAPI type в items недопустим (A-2).
+	switch typ.Kind {
+	case model.TypeKindString, model.TypeKindInt, model.TypeKindInt8, model.TypeKindInt16,
+		model.TypeKindInt32, model.TypeKindInt64, model.TypeKindUint, model.TypeKindUint8,
+		model.TypeKindUint16, model.TypeKindUint32, model.TypeKindUint64,
+		model.TypeKindFloat32, model.TypeKindFloat64, model.TypeKindBool,
+		model.TypeKindByte, model.TypeKindRune:
+		return GetSerializationFormatForTypeID(string(typ.Kind), project)
+	}
+	if typ.UnderlyingTypeID != "" && typ.UnderlyingTypeID != typ.TypeName {
+		return GetSerializationFormatForTypeID(typ.UnderlyingTypeID, project)
+	}
+	if typ.UnderlyingKind != "" {
+		return GetSerializationFormatForTypeID(string(typ.UnderlyingKind), project)
+	}
+	if typ.Kind == model.TypeKindAlias && typ.AliasOf != "" {
+		return GetSerializationFormatForTypeID(typ.AliasOf, project)
 	}
 
 	return

@@ -67,7 +67,9 @@ func (r *ClientRenderer) walkTypeRefWithVisited(typeName, pkgPath string, typeRe
 	if typeRef.IsSlice || typeRef.ArrayLen > 0 {
 		schema.kind = kindArray
 		schema.typeName = kindArray
-		schema.nullable = true
+		// Nullable — только указатели: поле-указатель или указательные элементы;
+		// не-указательные слайсы обычные (W-3).
+		schema.nullable = typeRef.ElementPointers > 0
 		if typeRef.TypeID != "" {
 			itemTypeRef := &model.TypeRef{TypeID: typeRef.TypeID}
 			schema.properties["item"] = r.walkTypeRefWithVisited("item", pkgPath, itemTypeRef, nil, processing, isArgument)
@@ -113,7 +115,7 @@ func (r *ClientRenderer) walkTypeRefWithVisited(typeName, pkgPath string, typeRe
 		}
 		schema.kind = kindMap
 		schema.typeName = kindMap
-		schema.nullable = true
+		schema.nullable = typeRef.MapValue != nil && typeRef.MapValue.NumberOfPointers > 0
 		schema.properties["key"] = r.walkTypeRefWithVisited("key", pkgPath, typeRef.MapKey, nil, processing, isArgument)
 		schema.properties["value"] = r.walkTypeRefWithVisited("value", pkgPath, typeRef.MapValue, nil, processing, isArgument)
 		return

@@ -5,7 +5,8 @@ package parser
 import (
 	"fmt"
 	"go/types"
-	"runtime"
+	"os/exec"
+	"strings"
 	"testing"
 )
 
@@ -18,11 +19,23 @@ func (brokenExportImporter) Import(pkgPath string) (pkg *types.Package, err erro
 	panic(fmt.Errorf("cannot decode %q, export data version 5 is greater than maximum supported version 4", pkgPath))
 }
 
+// testGoRoot возвращает GOROOT активного тулчейна через `go env GOROOT` —
+// runtime.GOROOT deprecated с Go 1.24.
+func testGoRoot(t *testing.T) (goroot string) {
+
+	t.Helper()
+	out, err := exec.Command("go", "env", "GOROOT").Output()
+	if err != nil {
+		t.Fatalf("go env GOROOT: %v", err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
 // Проверка системного фикса: после обновления go на хосте export data
 // несовместима с ридером плагина, типы системных пакетов должны браться из исходников.
 func TestFileSystemImporter_brokenExportDataFallsBackToSource(t *testing.T) {
 
-	t.Setenv("GOROOT", runtime.GOROOT())
+	t.Setenv("GOROOT", testGoRoot(t))
 
 	modFile := testModuleFile(t, "example")
 	loader, err := NewAutonomousPackageLoader(modFile)

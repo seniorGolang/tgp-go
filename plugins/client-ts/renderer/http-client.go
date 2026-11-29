@@ -201,21 +201,30 @@ func (r *ClientRenderer) renderHTTPClientClass(contract *model.Contract) (st *ts
 	// Захват contract в замыкании: r.contract может меняться при обходе контрактов.
 	currentContract := contract
 
-	stmt := tsg.NewStatement()
-	stmt.Comment("HTTP клиент для сервиса " + contract.Name)
-	stmt.Export().Class(contract.Name+"HTTPClient", func(grp *tsg.Group) {
-		grp.Add(tsg.NewStatement().Private().ID("baseClient").Colon().ID("Client").Semicolon())
-		grp.Line()
+	hasHTTPMethods := false
+	for _, method := range currentContract.Methods {
+		if r.isHTTP(method, currentContract) {
+			hasHTTPMethods = true
+			break
+		}
+	}
 
-		constructor := tsg.NewStatement()
-		constructor.Comment(fmt.Sprintf("Creates a new HTTP client for %s service", contract.Name))
+	stmt := tsg.NewStatement()
+	stmt.Export().Class(contract.Name+"HTTPClient", func(grp *tsg.Group) {
+		if hasHTTPMethods {
+			grp.Add(tsg.NewStatement().Private().ID("baseClient").Colon().ID("Client").Semicolon())
+			grp.Line()
+		}
+
 		constructorStmt := tsg.NewStatement()
 		constructorStmt.ID("constructor")
 		constructorStmt.Params(func(cg *tsg.Group) {
 			cg.Add(tsg.NewStatement().ID("_baseClient").Colon().ID("Client"))
 		})
 		constructorStmt.Block(func(cg *tsg.Group) {
-			cg.Add(tsg.NewStatement().This().Dot("baseClient").Op("=").ID("_baseClient").Semicolon())
+			if hasHTTPMethods {
+				cg.Add(tsg.NewStatement().This().Dot("baseClient").Op("=").ID("_baseClient").Semicolon())
+			}
 		})
 		grp.Add(constructorStmt)
 		grp.Line()

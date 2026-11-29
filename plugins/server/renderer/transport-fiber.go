@@ -24,6 +24,9 @@ func (r *transportRenderer) RenderTransportFiber() (err error) {
 	srcFile.ImportName(PackageErrors, "errors")
 	srcFile.ImportName("io", "io")
 	srcFile.ImportName("runtime/debug", "debug")
+	srcFile.ImportName(PackageStrings, "strings")
+	srcFile.ImportName(PackageStrconv, "strconv")
+	srcFile.ImportName(PackageStdJSON, "json")
 
 	srcFile.Line().Add(r.ensureBodyReaderFunc())
 	srcFile.Line().Add(r.errBodyTooLargeVar())
@@ -33,6 +36,14 @@ func (r *transportRenderer) RenderTransportFiber() (err error) {
 	srcFile.Line().Add(r.streamBodyReaderFunc())
 	srcFile.Line().Add(r.bodyLimitFunc())
 	srcFile.Line().Add(r.streamBodyLimitFunc())
+	srcFile.Line().Add(r.contentTypeIsFunc())
+	srcFile.Line().Add(r.observeEntryFunc())
+	srcFile.Line().Add(r.countErrorResponseFunc())
+	srcFile.Line().Add(r.restErrorResponseFunc())
+	if r.hasHTTPServerContracts() {
+		srcFile.Line().Add(r.sendBadRequestFunc())
+		srcFile.Line().Add(r.sendUnsupportedMediaTypeFunc())
+	}
 	srcFile.Line().Const().Id("logLevelHeader").Op("=").Lit("X-Log-Level")
 
 	srcFile.Line().Type().Id("levelHandler").Struct(
@@ -188,6 +199,28 @@ func (r *transportRenderer) streamBodyReaderFunc() Code {
 		)
 }
 
+// contentTypeIsFunc — сверка media type запроса со списком допустимых MIME
+// (регистронезависимо, без параметров после ';').
+func (r *transportRenderer) contentTypeIsFunc() Code {
+
+	return Line().Func().Id("contentTypeIs").
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx"), Id("mimes").Op("...").String()).
+		Params(Id("ok").Bool()).
+		BlockFunc(func(bg *Group) {
+			bg.Id("ct").Op(":=").Id(VarNameFtx).Dot("Get").Call(Lit("Content-Type"))
+			bg.If(Id("i").Op(":=").Qual(PackageStrings, "IndexByte").Call(Id("ct"), Lit(byte(';'))).Op(";").Id("i").Op(">=").Lit(0)).Block(
+				Id("ct").Op("=").Qual(PackageStrings, "TrimSpace").Call(Id("ct").Index(Op(":").Id("i"))),
+			)
+			bg.For(List(Id("_"), Id("mime")).Op(":=").Range().Id("mimes")).Block(
+				If(Qual(PackageStrings, "EqualFold").Call(Id("ct"), Id("mime"))).Block(
+					Id("ok").Op("=").True(),
+					Return(),
+				),
+			)
+			bg.Return()
+		})
+}
+
 func (r *transportRenderer) renderRequestLogger(srcFile *GoFile) {
 
 	srvctxPkgPath := r.pkgPath(r.outDir) + "/srvctx"
@@ -265,7 +298,6 @@ func (r *transportRenderer) renderFiberRecover(srcFile *GoFile) {
 		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx")).
 		Error().
 		BlockFunc(func(bg *Group) {
-			bg.Id("path").Op(":=").Id("metricRoutePath").Call(Id(VarNameFtx))
 			bg.Id("method").Op(":=").Id(VarNameFtx).Dot("Method").Call()
 			bg.Id("originalURL").Op(":=").Id("clipString").Call(Id(VarNameFtx).Dot("OriginalURL").Call(), Id("maxLogFieldLength"))
 			bg.Defer().Func().Params().BlockFunc(func(dg *Group) {
@@ -275,6 +307,8 @@ func (r *transportRenderer) renderFiberRecover(srcFile *GoFile) {
 						Err().Op("=").Qual(PackageFmt, "Errorf").Call(Lit("%v"), Id("r")),
 					)
 					ig.If(List(Id("server"), Id("ok")).Op(":=").Id(VarNameFtx).Dot("Locals").Call(Lit("server")).Assert(Op("*").Id("Server")).Op(";").Id("ok").Op("&&").Id("server").Dot("metrics").Op("!=").Nil()).BlockFunc(func(pg *Group) {
+						// Путь достоверен в момент паники: маршрут уже сопоставлен.
+						pg.Id("path").Op(":=").Id("metricRoutePath").Call(Id(VarNameFtx))
 						pg.Id("clientID").Op(":=").Qual(r.pkgPath(r.outDir)+"/srvctx", "GetClientID").Call(Id(VarNameFtx).Dot("Context").Call())
 						pg.Id("server").Dot("metrics").Dot("PanicsTotal").Dot("WithLabelValues").Call(Id("path"), Id("method"), Id("clientID")).Dot("Inc").Call()
 					})
@@ -292,4 +326,101 @@ func (r *transportRenderer) renderFiberRecover(srcFile *GoFile) {
 			}).Call()
 			bg.Return(Id(VarNameFtx).Dot("Next").Call())
 		})
+}
+
+// observeEntryFunc — единая точка метрики успешного запроса: инкремент
+// EntryRequestsTotal в defer только при err == nil; без метрик — nil, аллокаций нет.
+func (r *transportRenderer) observeEntryFunc() (c Code) {
+
+	return Func().Id("observeEntry").
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx"), Id("clientID").String(), Id("transport").String()).
+		Params(Id("done").Func().Params(Op("*").Error())).
+		BlockFunc(func(bg *Group) {
+			bg.List(Id("server"), Id("_")).Op(":=").Id(VarNameFtx).Dot("Locals").Call(Lit("server")).Assert(Op("*").Id("Server"))
+			bg.If(Id("server").Op("==").Nil().Op("||").Id("server").Dot("metrics").Op("==").Nil()).Block(
+				Return(),
+			)
+			bg.Id("done").Op("=").Func().Params(Id("errp").Op("*").Error()).Block(
+				If(Op("*").Id("errp").Op("==").Nil()).Block(
+					Id("server").Dot("metrics").Dot("EntryRequestsTotal").Dot("WithLabelValues").Call(Id("transport"), Lit("ok"), Id("clientID")).Dot("Inc").Call(),
+				),
+			)
+			bg.Return()
+		})
+}
+
+// countErrorResponseFunc — единая точка метрики ошибочного ответа: один
+// Locals-ассерт и один Inc на статус.
+func (r *transportRenderer) countErrorResponseFunc() (c Code) {
+
+	return Func().Id("countErrorResponse").
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx"), Id("clientID").String(), Id("transport").String(), Id("statusCode").Int()).
+		BlockFunc(func(bg *Group) {
+			bg.List(Id("server"), Id("_")).Op(":=").Id(VarNameFtx).Dot("Locals").Call(Lit("server")).Assert(Op("*").Id("Server"))
+			bg.If(Id("server").Op("==").Nil().Op("||").Id("server").Dot("metrics").Op("==").Nil()).Block(
+				Return(),
+			)
+			bg.Id("server").Dot("metrics").Dot("ErrorResponsesTotal").Dot("WithLabelValues").Call(
+				Id("transport"),
+				Qual(PackageStrconv, "Itoa").Call(Id("statusCode")),
+				Id("clientID"),
+			).Dot("Inc").Call()
+		})
+}
+
+// restErrorResponseFunc — единая точка ошибки REST-хендлера: пара
+// внутренняя/внешняя распознаётся структурно — внутренняя форма остаётся
+// в call-логе, внешняя идёт клиенту; статус и тело — от внешней ошибки
+// сквозь withErrorCode, единственный инкремент метрик; без пары ошибка
+// сериализуется как вернул хендлер — без изобретённых полей.
+func (r *transportRenderer) restErrorResponseFunc() (c Code) {
+
+	return Line().
+		Func().Id("restErrorResponse").
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx"), Id("clientID").String(), Id("requestErr").Error()).
+		Params(Err().Error()).
+		BlockFunc(func(bg *Group) {
+			bg.Var().Id("dual").Id("wireExternal")
+			bg.If(Qual(PackageErrors, "As").Call(Id("requestErr"), Op("&").Id("dual"))).Block(
+				Id("requestErr").Op("=").Id("dual").Dot("ExternalError").Call(),
+			)
+			bg.Id("statusCode").Op(":=").Qual(PackageFiber, "StatusInternalServerError")
+			bg.Var().Id("out").Any().Op("=").Id("requestErr")
+			bg.Var().Id("coder").Id("withErrorCode")
+			bg.If(Qual(PackageErrors, "As").Call(Id("requestErr"), Op("&").Id("coder"))).BlockFunc(func(sg *Group) {
+				sg.Id("statusCode").Op("=").Id("coder").Dot("Code").Call()
+				sg.Id("out").Op("=").Id("coder")
+			})
+			bg.Id(VarNameFtx).Dot("Status").Call(Id("statusCode"))
+			bg.Id("countErrorResponse").Call(Id(VarNameFtx), Id("clientID"), Lit("rest"), Id("statusCode"))
+			bg.Return(Id("sendResponse").Call(Id(VarNameFtx), Id("out")))
+		})
+}
+
+// sendBadRequestFunc — единая форма 400 декодирования запроса: клиенту —
+// фиксированное тело, причина — только в лог.
+func (r *transportRenderer) sendBadRequestFunc() (c Code) {
+
+	srvctxPkgPath := r.pkgPath(r.outDir) + "/srvctx"
+	return Func().Id("sendBadRequest").
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx"), Id("clientID").String(), Id("cause").Error()).
+		Params(Err().Error()).
+		BlockFunc(func(bg *Group) {
+			bg.If(Id("logger").Op(":=").Qual(srvctxPkgPath, "FromCtx").Types(Op("*").Qual(PackageSlog, "Logger")).Call(Id(VarNameFtx).Dot("Context").Call()).Op(";").Id("logger").Op("!=").Nil()).Block(
+				Id("logger").Dot("Error").Call(Lit("rest request decode failed"), Qual(PackageSlog, "Any").Call(Lit("error"), Id("cause"))),
+			)
+			bg.Return(Id("restErrorResponse").Call(Id(VarNameFtx), Id("clientID"), Id("errBadRequestData").Call(Lit("bad request"))))
+		})
+}
+
+// sendUnsupportedMediaTypeFunc — единая форма 415: статус и метрика выводятся
+// из кода errValidation, тело — фиксированное.
+func (r *transportRenderer) sendUnsupportedMediaTypeFunc() (c Code) {
+
+	return Func().Id("sendUnsupportedMediaType").
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx"), Id("clientID").String()).
+		Params(Err().Error()).
+		Block(
+			Return(Id("restErrorResponse").Call(Id(VarNameFtx), Id("clientID"), Id("errUnsupportedMediaType").Call())),
+		)
 }

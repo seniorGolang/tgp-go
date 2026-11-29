@@ -6,7 +6,6 @@ import (
 	{{JSON_IMPORT}}
 {{MSGPACK}}{{CBOR}}{{YAML}}{{XML}})
 
-// codec кодирует и декодирует тело Kafka-сообщения.
 type codec interface {
 	Marshal(v any) (data []byte, err error)
 	Unmarshal(data []byte, v any) (err error)

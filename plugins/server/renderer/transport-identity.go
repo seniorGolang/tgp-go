@@ -14,6 +14,7 @@ func (r *transportRenderer) RenderTransportLimits() (err error) {
 	limitsPath := path.Join(r.outDir, "limits.go")
 	srcFile := NewSrcFile(filepath.Base(r.outDir))
 	srcFile.ImportName(PackageStrings, "strings")
+	srcFile.ImportName(PackageFmt, "fmt")
 	srcFile.ImportName(PackageFiber, "fiber")
 	srcFile.ImportName(PackageMapHash, "maphash")
 
@@ -50,6 +51,26 @@ func (r *transportRenderer) renderIdentityHelpers(srcFile *GoFile) {
 					Return(),
 				),
 			)
+			bg.Return()
+		})
+
+	// subjectClientID — метка субъекта для метрик: короткий ASCII subject
+	// проходит как есть, длинный/не-ASCII сворачивается в стабильный тег
+	// sub:<hash8>, чтобы субъекты не слипались в бакете invalid.
+	srcFile.Line().Func().Id("subjectClientID").
+		Params(Id("subject").String()).
+		Params(Id("id").String()).
+		BlockFunc(func(bg *Group) {
+			bg.Line()
+			bg.If(
+				Id("id").Op("=").Id("normalizeClientID").Call(Id("subject")).Op(";").Id("id").Op("!=").Lit("invalid"),
+			).Block(
+				Return(),
+			)
+			bg.If(Qual(PackageStrings, "TrimSpace").Call(Id("subject")).Op("==").Lit("")).Block(
+				Return(),
+			)
+			bg.Id("id").Op("=").Qual(PackageFmt, "Sprintf").Call(Lit("sub:%08x"), Id("hashClientID").Call(Id("subject")))
 			bg.Return()
 		})
 

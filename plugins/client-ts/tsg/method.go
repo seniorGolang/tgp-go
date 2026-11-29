@@ -79,6 +79,19 @@ func (s *Statement) Yield(expr *Statement) (out *Statement) {
 	return s
 }
 
+// YieldStar пишет yield* expr — делегирование генератора: возврат принимает
+// возвращаемое значение делегированного генератора. Точка с запятой —
+// на вызывающем: выражение используется в присваиваниях.
+func (s *Statement) YieldStar(expr *Statement) (out *Statement) {
+
+	s.writeIndent()
+	s.code.WriteString("yield* ")
+	if expr != nil {
+		s.code.WriteString(expr.String())
+	}
+	return s
+}
+
 // ForAwait пишет for await на уровне тела метода/блока.
 func (g *Group) ForAwait(variable string, iterable *Statement, fn func(*Group)) {
 
@@ -103,6 +116,17 @@ func (g *Group) Yield(expr *Statement) {
 
 	g.statement.writeIndent()
 	g.statement.code.WriteString("yield ")
+	if expr != nil {
+		g.statement.code.WriteString(expr.String())
+	}
+	g.statement.code.WriteString(";\n")
+}
+
+// YieldStar пишет yield* expr; на уровне тела метода/блока.
+func (g *Group) YieldStar(expr *Statement) {
+
+	g.statement.writeIndent()
+	g.statement.code.WriteString("yield* ")
 	if expr != nil {
 		g.statement.code.WriteString(expr.String())
 	}

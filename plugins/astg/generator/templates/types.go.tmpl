@@ -1,8 +1,7 @@
 {{.DoNotEditComment}}
-// This file contains autonomous types from internal/model package.
+
 package astg
 
-// TypeKind представляет вид типа Go.
 type TypeKind string
 
 const (
@@ -34,14 +33,13 @@ const (
 	TypeKindAlias     TypeKind = "alias"
 )
 
-// Type представляет сериализуемое представление типа Go.
 type Type struct {
 	Kind TypeKind `json:"kind,omitempty"`
 
 	TypeName      string `json:"typeName,omitempty"`
 	ImportAlias   string `json:"importAlias,omitempty"`
 	ImportPkgPath string `json:"importPkgPath,omitempty"`
-	PkgName       string `json:"pkgName,omitempty"` // Реальное имя пакета из package декларации
+	PkgName       string `json:"pkgName,omitempty"` 
 
 	AliasOf string `json:"aliasOf,omitempty"`
 
@@ -49,7 +47,7 @@ type Type struct {
 	IsSlice         bool   `json:"isSlice,omitempty"`
 	IsEllipsis      bool   `json:"isEllipsis,omitempty"`
 	ArrayOfID       string `json:"arrayOfID,omitempty"`
-	ElementPointers int    `json:"elementPointers,omitempty"` // Для элементов массивов/слайсов и значений map
+	ElementPointers int    `json:"elementPointers,omitempty"` 
 
 	MapKey   *TypeRef `json:"mapKey,omitempty"`
 	MapValue *TypeRef `json:"mapValue,omitempty"`
@@ -73,7 +71,6 @@ type Type struct {
 	Docs []string `json:"docs,omitempty"`
 }
 
-// StructField — поле структуры. Содержит TypeRef + имя поля, теги и документацию.
 type StructField struct {
 	TypeRef   `json:",inline"`
 	Name      string              `json:"name"`
@@ -82,7 +79,6 @@ type StructField struct {
 	Docs    []string            `json:"docs,omitempty"`
 }
 
-// Function представляет функцию или метод.
 type Function struct {
 	Name    string      `json:"name"`
 	Args    []*Variable `json:"args,omitempty"`

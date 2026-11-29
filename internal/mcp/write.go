@@ -40,8 +40,12 @@ func WriteRuntime(outDir string, pkgName string) (err error) {
 		if source, err = runtimeFS.ReadFile("runtime/" + name); err != nil {
 			return fmt.Errorf("read mcp runtime %q: %w", name, err)
 		}
-		content := strings.Replace(string(source), "package runtime", "package "+pkgName, 1)
-		content = generated.ByToolGatewayComment + content
+		body := string(source)
+		if idx := strings.Index(body, "\npackage "); idx >= 0 {
+			body = body[idx+1:]
+		}
+		content := strings.Replace(body, "package runtime", "package "+pkgName, 1)
+		content = generated.ByToolGatewayComment + "\n\n" + content
 		var formatted []byte
 		if formatted, err = format.Source([]byte(content)); err != nil {
 			return fmt.Errorf("format mcp runtime %q: %w", name, err)

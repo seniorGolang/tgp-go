@@ -3,6 +3,7 @@
 package renderer
 
 import (
+	"slices"
 	"strings"
 
 	. "github.com/dave/jennifer/jen" //nolint:staticcheck,revive
@@ -19,34 +20,31 @@ func (r *transportRenderer) sendResponseJSONRPCFunc() (c Code) {
 		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx"), Id("resp").Any()).
 		Params(Err().Error()).
 		BlockFunc(func(bg *Group) {
-			bg.If(List(Id("responses"), Id("ok")).Op(":=").Id("resp").Op(".").Call(Index().Op("*").Id("baseJSONRPC")).Op(";").Id("ok").Op("&&").Len(Id("responses")).Op("==").Lit(0)).Block(
-				Id(VarNameFtx).Dot("Status").Call(Qual(PackageFiber, "StatusNoContent")),
-				Return(Nil()),
-			)
 			bg.Id("clientID").Op(":=").Qual(srvctxPkgPath, "GetClientID").Call(Id(VarNameFtx).Dot("Context").Call())
-			bg.If(List(Id("server"), Id("ok")).Op(":=").Id(VarNameFtx).Dot("Locals").Call(Lit("server")).Assert(Op("*").Id("Server")).Op(";").Id("ok")).BlockFunc(func(sg *Group) {
-				sg.If(List(Id("response"), Id("okResp")).Op(":=").Id("resp").Assert(Op("*").Id("baseJSONRPC")).Op(";").Id("okResp").Op("&&").Id("response").Dot("Error").Op("!=").Nil()).BlockFunc(func(eg *Group) {
-					eg.If(Id("server").Dot("metrics").Op("!=").Nil()).Block(
-						Id("server").Dot("metrics").Dot("ErrorResponsesTotal").Dot("WithLabelValues").Call(
-							Lit("json-rpc"),
-							Qual(PackageStrconv, "Itoa").Call(Id("response").Dot("Error").Dot("Code")),
-							Id("clientID"),
-						).Dot("Inc").Call(),
-					)
-				})
-				sg.If(List(Id("responses"), Id("okBatch")).Op(":=").Id("resp").Assert(Index().Op("*").Id("baseJSONRPC")).Op(";").Id("okBatch")).BlockFunc(func(bg2 *Group) {
+			bg.If(List(Id("responses"), Id("okBatch")).Op(":=").Id("resp").Op(".").Call(Index().Op("*").Id("baseJSONRPC")).Op(";").Id("okBatch")).BlockFunc(func(sg *Group) {
+				sg.If(Len(Id("responses")).Op("==").Lit(0)).Block(
+					Id(VarNameFtx).Dot("Status").Call(Qual(PackageFiber, "StatusNoContent")),
+					Return(Nil()),
+				)
+				sg.If(List(Id("server"), Id("ok")).Op(":=").Id(VarNameFtx).Dot("Locals").Call(Lit("server")).Assert(Op("*").Id("Server")).Op(";").Id("ok").Op("&&").Id("server").Dot("metrics").Op("!=").Nil()).BlockFunc(func(bg2 *Group) {
 					bg2.For(List(Id("_"), Id("response")).Op(":=").Range().Id("responses")).BlockFunc(func(fg *Group) {
-						fg.If(Id("response").Op("!=").Nil().Op("&&").Id("response").Dot("Error").Op("!=").Nil()).BlockFunc(func(eg *Group) {
-							eg.If(Id("server").Dot("metrics").Op("!=").Nil()).Block(
-								Id("server").Dot("metrics").Dot("ErrorResponsesTotal").Dot("WithLabelValues").Call(
-									Lit("json-rpc"),
-									Qual(PackageStrconv, "Itoa").Call(Id("response").Dot("Error").Dot("Code")),
-									Id("clientID"),
-								).Dot("Inc").Call(),
-							)
-						})
+						fg.If(Id("response").Op("!=").Nil().Op("&&").Id("response").Dot("Error").Op("!=").Nil()).Block(
+							Id("server").Dot("metrics").Dot("ErrorResponsesTotal").Dot("WithLabelValues").Call(
+								Lit("json-rpc"),
+								Qual(PackageStrconv, "Itoa").Call(Id("response").Dot("Error").Dot("Code")),
+								Id("clientID"),
+							).Dot("Inc").Call(),
+						)
 					})
 				})
+			}).Else().If(List(Id("response"), Id("okResp")).Op(":=").Id("resp").Assert(Op("*").Id("baseJSONRPC")).Op(";").Id("okResp").Op("&&").Id("response").Dot("Error").Op("!=").Nil()).BlockFunc(func(sg *Group) {
+				sg.If(List(Id("server"), Id("ok")).Op(":=").Id(VarNameFtx).Dot("Locals").Call(Lit("server")).Assert(Op("*").Id("Server")).Op(";").Id("ok").Op("&&").Id("server").Dot("metrics").Op("!=").Nil()).Block(
+					Id("server").Dot("metrics").Dot("ErrorResponsesTotal").Dot("WithLabelValues").Call(
+						Lit("json-rpc"),
+						Qual(PackageStrconv, "Itoa").Call(Id("response").Dot("Error").Dot("Code")),
+						Id("clientID"),
+					).Dot("Inc").Call(),
+				)
 			})
 			bg.Id(VarNameFtx).Dot("Response").Call().Dot("Header").Dot("SetContentType").Call(Id("contentTypeJson"))
 			bg.If(Err().Op("=").Qual(jsonPkg, "NewEncoder").Call(Id(VarNameFtx).Dot("Response").Call().Dot("BodyWriter").Call()).Dot("Encode").Call(Id("resp")).Op(";").Err().Op("!=").Nil()).BlockFunc(func(ig *Group) {
@@ -74,77 +72,87 @@ func (r *transportRenderer) sendJSONRPCResponseFunc() (c Code) {
 		)
 }
 
-func (r *transportRenderer) initJSONRPCMethodMaps() (c Code) {
+// initJSONRPCFunc — batch-диспетчеры JSON-RPC: один на путь, методы связаны
+// на этапе init; путь в рантайм-диспетчеризации не участвует.
+func (r *transportRenderer) initJSONRPCFunc() (c Code) {
 
 	mounts := model.JSONRPCBatchMounts(r.project)
-	return Func().Id("initJSONRPCMethodMaps").
+	newDispatcher := func(pathCode Code) Code {
+		return Op("&").Id("batchDispatcher").Values(Dict{
+			Id("srv"):     Id("srv"),
+			Id("path"):    pathCode,
+			Id("methods"): Make(Map(String()).Id("methodJsonRPC")),
+		})
+	}
+	return Func().Id("initJSONRPC").
 		Params(Id("srv").Op("*").Id("Server")).
 		Params().
 		BlockFunc(func(bg *Group) {
-			bg.Id("srv").Dot("jsonRPCMethodMaps").Op("=").Make(Map(String()).Map(String()).Id("methodJsonRPC"))
+			bg.Id("srv").Dot("jsonRPCBatch").Op("=").Make(Map(String()).Op("*").Id("batchDispatcher"))
 			for _, mount := range mounts {
-				bg.Id("srv").Dot("jsonRPCMethodMaps").Index(Lit(mount)).Op("=").Make(Map(String()).Id("methodJsonRPC"))
+				if !r.mountHasJSONRPCMethods(mount) {
+					continue
+				}
+				bg.Id("srv").Dot("jsonRPCBatch").Index(Lit(mount)).Op("=").Add(newDispatcher(Lit(mount)))
 			}
 			for _, contract := range r.contractsSorted() {
 				if !model.IsAnnotationSet(r.project, contract, nil, nil, model.TagServerJSONRPC) {
 					continue
 				}
+				if !r.contractHasJSONRPCMethods(contract) {
+					continue
+				}
 				servicePath := model.JSONRPCServiceBatchPath(r.project, contract)
-				bg.If(Id("srv").Dot("jsonRPCMethodMaps").Index(Lit(servicePath)).Op("==").Nil()).Block(
-					Id("srv").Dot("jsonRPCMethodMaps").Index(Lit(servicePath)).Op("=").Make(Map(String()).Id("methodJsonRPC")),
-				)
+				if slices.Contains(mounts, servicePath) {
+					continue
+				}
+				bg.Id("srv").Dot("jsonRPCBatch").Index(Lit(servicePath)).Op("=").Add(newDispatcher(Lit(servicePath)))
 			}
 			for _, contract := range r.contractsSorted() {
 				if !model.IsAnnotationSet(r.project, contract, nil, nil, model.TagServerJSONRPC) {
+					continue
+				}
+				// Контракт без jsonrpc-методов не генерирует пустой if-блок.
+				var jsonrpcMethods []*model.Method
+				for _, method := range methodsSorted(contract.Methods) {
+					if r.methodIsJSONRPCForContract(contract, method) {
+						jsonrpcMethods = append(jsonrpcMethods, method)
+					}
+				}
+				if len(jsonrpcMethods) == 0 {
 					continue
 				}
 				contractPrefix := model.JSONRPCContractPrefix(r.project, contract)
 				servicePath := model.JSONRPCServiceBatchPath(r.project, contract)
 				bg.If(Id("srv").Dot("http" + contract.Name).Op("!=").Nil()).BlockFunc(func(ib *Group) {
-					for _, method := range methodsSorted(contract.Methods) {
-						if !r.methodIsJSONRPCForContract(contract, method) {
-							continue
-						}
+					for _, method := range jsonrpcMethods {
 						contractLCName := strings.ToLower(contract.Name)
 						methodLCName := strings.ToLower(method.Name)
 						methodKey := contractLCName + "." + methodLCName
-						ib.BlockFunc(func(mb *Group) {
-							mb.Id("handler").Op(":=").Func().
-								Params(Id(VarNameCtx).Qual(PackageContext, "Context"), Id("requestBase").Id("baseJSONRPC")).
-								Params(Id("responseBase").Op("*").Id("baseJSONRPC")).
-								Block(
-									Id(VarNameCtx).Op("=").Id("withMethodLogger").Call(Id(VarNameCtx), Lit(toLowerCamel(contract.Name)), Lit(toLowerCamel(method.Name))),
-									Return(Id("srv").Dot("http"+contract.Name).Dot(toLowerCamel(method.Name)+"WithContext").Call(Id(VarNameCtx), Id("requestBase"))),
-								)
-							for _, mount := range mounts {
-								if !model.ContractInJSONRPCBatchScope(contractPrefix, mount) {
-									continue
-								}
-								mb.Id("srv").Dot("jsonRPCMethodMaps").Index(Lit(mount)).Index(Lit(methodKey)).Op("=").Id("handler")
+						// Method value: withMethodLogger навешивается внутри WithContext — один раз на обоих путях.
+						methodValue := Id("srv").Dot("http" + contract.Name).Dot(toLowerCamel(method.Name) + "WithContext")
+						for _, mount := range mounts {
+							if !model.ContractInJSONRPCBatchScope(contractPrefix, mount) {
+								continue
 							}
-							mb.Id("srv").Dot("jsonRPCMethodMaps").Index(Lit(servicePath)).Index(Lit(methodLCName)).Op("=").Id("handler")
-						})
+							ib.Id("srv").Dot("jsonRPCBatch").Index(Lit(mount)).Dot("methods").Index(Lit(methodKey)).Op("=").Add(methodValue.Clone())
+						}
+						ib.Id("srv").Dot("jsonRPCBatch").Index(Lit(servicePath)).Dot("methods").Index(Lit(methodLCName)).Op("=").Add(methodValue.Clone())
 					}
 				})
 			}
 		})
 }
 
-func (r *transportRenderer) batchHandlerFunc() (c Code) {
+// batchDispatcherType — хендлер batch-пути как данные: srv, метка метрики и
+// методы связаны при init; фабрика и замыкание не генерируются.
+func (r *transportRenderer) batchDispatcherType() (c Code) {
 
-	return Func().Params(Id("srv").Op("*").Id("Server")).
-		Id("batchHandler").
-		Params(Id("batchPath").String()).
-		Params(Qual(PackageFiber, "Handler")).
-		Block(
-			Return(Func().
-				Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx")).
-				Params(Id("err").Error()).
-				Block(
-					Return(Id("srv").Dot("serveBatch").Call(Id(VarNameFtx), Id("batchPath"))),
-				),
-			),
-		)
+	return Type().Id("batchDispatcher").Struct(
+		Id("srv").Op("*").Id("Server"),
+		Id("path").String(),
+		Id("methods").Map(String()).Id("methodJsonRPC"),
+	)
 }
 
 func (r *transportRenderer) singleBatchFunc() (c Code) {
@@ -160,16 +168,25 @@ func (r *transportRenderer) singleBatchFunc() (c Code) {
 				Return(Id("makeErrorResponseJsonRPC").Call(Id("request").Dot("ID"), Id("invalidRequestError"), Lit("invalid JSON-RPC request: ").Op("+").Err().Dot("Error").Call(), Nil())),
 			)
 			bg.If(Id(VarNameCtx).Dot("Err").Call().Op("!=").Nil()).Block(
-				Return(Id("makeErrorResponseJsonRPC").Call(Id("request").Dot("ID"), Id("invalidRequestError"), Lit("request context cancelled"), Nil())),
+				Return(Id("makeErrorResponseJsonRPC").Call(Id("request").Dot("ID"), Id("serverError"), Lit("request context cancelled"), Nil())),
 			)
 			bg.Id("methodNameOrigin").Op(":=").Id("request").Dot("Method")
-			bg.Id("method").Op(":=").Id("toLowercaseMethod").Call(Id("methodNameOrigin"))
+			bg.Id("method").Op(":=").Qual(PackageStrings, "ToLower").Call(Id("methodNameOrigin"))
 			bg.Id("handler").Op(",").Id("ok").Op(":=").Id("methods").Index(Id("method"))
 			bg.If(Op("!").Id("ok")).Block(
 				Return(Id("makeErrorResponseJsonRPC").Call(Id("request").Dot("ID"), Id("methodNotFoundError"), Lit("invalid method '").Op("+").Id("methodNameOrigin").Op("+").Lit("'"), Nil())),
 			)
 			bg.Line()
-			bg.Return(Id("handler").Call(Id(VarNameCtx), Id("request")))
+			bg.Id("response").Op("=").Id("handler").Call(Id(VarNameCtx), Id("request"))
+			bg.If(Id("request").Dot("ID").Op("!=").Nil()).Block(
+				Return(Id("response")),
+			)
+			// Нотификация ответа не получает; исключение — ошибка валидации -32600
+			// (единая политика с single-путём): уходит error-объект с id:null.
+			bg.If(Id("response").Op("!=").Nil().Op("&&").Id("response").Dot("Error").Op("!=").Nil().Op("&&").Id("response").Dot("Error").Dot("Code").Op("==").Id("invalidRequestError")).Block(
+				Return(Id("response")),
+			)
+			bg.Return(Nil())
 		})
 }
 
@@ -196,7 +213,7 @@ func (r *transportRenderer) batchFunc() (c Code) {
 				Id("syncResponses").Op(":=").Make(Index().Op("*").Id("baseJSONRPC"), Lit(0), Len(Id("requests"))),
 				For(List(Id("_"), Id("request")).Op(":=").Range().Id("requests")).Block(
 					Id("response").Op(":=").Id("srv").Dot("doSingleBatch").Call(Id("batchCtx"), Id("request"), Id("methods")),
-					If(Id("request").Dot("ID").Op("!=").Nil()).Block(
+					If(Id("response").Op("!=").Nil()).Block(
 						Id("syncResponses").Op("=").Append(Id("syncResponses"), Id("response")),
 					),
 				),
@@ -244,7 +261,7 @@ func (r *transportRenderer) batchFunc() (c Code) {
 							ig.If(Id("batchCtx").Dot("Err").Call().Op("!=").Nil()).Block(Return())
 							ig.Id("req").Op(":=").Id("requests").Index(Id("idx"))
 							ig.Id("resp").Op(":=").Id("srv").Dot("doSingleBatch").Call(Id("batchCtx"), Id("req"), Id("methods"))
-							ig.If(Id("req").Dot("ID").Op("!=").Nil()).Block(
+							ig.If(Id("resp").Op("!=").Nil()).Block(
 								Id("resultsCh").Op("<-").Id("batchResult").Values(Dict{
 									Id("idx"):      Id("idx"),
 									Id("response"): Id("resp"),
@@ -276,20 +293,22 @@ func (r *transportRenderer) batchFunc() (c Code) {
 				If(Id("results").Index(Id("i")).Op("!=").Nil()).Block(
 					Id("responses").Op("=").Append(Id("responses"), Id("results").Index(Id("i"))),
 				).Else().If(Id("requests").Index(Id("i")).Dot("ID").Op("!=").Nil()).Block(
-					Id("responses").Op("=").Append(Id("responses"), Id("makeErrorResponseJsonRPC").Call(Id("requests").Index(Id("i")).Dot("ID"), Id("invalidRequestError"), Lit("request context cancelled"), Nil())),
+					Id("responses").Op("=").Append(Id("responses"), Id("makeErrorResponseJsonRPC").Call(Id("requests").Index(Id("i")).Dot("ID"), Id("serverError"), Lit("request context cancelled"), Nil())),
 				),
 			)
 			bg.Return()
 		})
 }
 
-func (r *transportRenderer) serveBatchFunc() (c Code) {
+// batchDispatcherHandleFunc — хендлер batch-пути: методы и метка метрики
+// связаны в диспетчере при init, без фабрики, замыкания и lookup по пути.
+func (r *transportRenderer) batchDispatcherHandleFunc() (c Code) {
 
 	srvctxPkgPath := r.pkgPath(r.outDir) + "/srvctx"
 	streamPkg := r.pkgPath(r.outDir) + "/stream"
-	return Func().Params(Id("srv").Op("*").Id("Server")).
-		Id("serveBatch").
-		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx"), Id("batchPath").String()).
+	return Func().Params(Id("d").Op("*").Id("batchDispatcher")).
+		Id("handle").
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx")).
 		Params(Id("err").Error()).
 		BlockFunc(func(bg *Group) {
 			bg.Line()
@@ -298,7 +317,7 @@ func (r *transportRenderer) serveBatchFunc() (c Code) {
 			}
 			bg.Var().Id("single").Bool()
 			bg.Var().Id("requests").Op("[]").Id("baseJSONRPC")
-			bg.Id("methods").Op(":=").Id("srv").Dot("jsonRPCMethodMaps").Index(Id("batchPath"))
+			bg.Id("methods").Op(":=").Id("d").Dot("methods")
 			bg.Id("clientID").Op(":=").Qual(srvctxPkgPath, "GetClientID").Call(Id(VarNameFtx).Dot("Context").Call())
 			bg.Id("methodHTTP").Op(":=").Id(VarNameFtx).Dot("Method").Call()
 			bg.If(Id("methodHTTP").Op("!=").Qual(PackageFiber, "MethodPost")).BlockFunc(func(ig *Group) {
@@ -306,54 +325,45 @@ func (r *transportRenderer) serveBatchFunc() (c Code) {
 				ig.If(List(Id("_"), Err()).Op("=").Id(VarNameFtx).Dot("WriteString").Call(Lit("only POST method supported")).Op(";").Err().Op("!=").Nil()).Block(
 					Return(),
 				)
-				ig.If(Id("srv").Dot("metrics").Op("!=").Nil()).Block(
-					Id("srv").Dot("metrics").Dot("EntryRequestsTotal").Dot("WithLabelValues").Call(Lit("json-rpc"), Lit("method_not_allowed"), Id("clientID")).Dot("Inc").Call(),
+				ig.If(Id("d").Dot("srv").Dot("metrics").Op("!=").Nil()).Block(
+					Id("d").Dot("srv").Dot("metrics").Dot("EntryRequestsTotal").Dot("WithLabelValues").Call(Lit("json-rpc"), Lit("method_not_allowed"), Id("clientID")).Dot("Inc").Call(),
 				)
 				ig.Return()
 			})
-			writeJSONRPCEnvelopeDecode(bg, streamPkg, Id("srv").Dot("maxBatchSize"), func(g *Group, stmt Code) {
-				g.If(Id("srv").Dot("metrics").Op("!=").Nil()).Block(stmt)
+			writeJSONRPCEnvelopeDecode(bg, streamPkg, Id("d").Dot("srv").Dot("maxBatchSize"), func(g *Group, stmt Code) {
+				g.If(Id("d").Dot("srv").Dot("metrics").Op("!=").Nil()).Block(stmt)
 			}, func(reason string) Code {
-				return Id("srv").Dot("metrics").Dot("EntryRequestsTotal").Dot("WithLabelValues").Call(Lit("json-rpc"), Lit(reason), Id("clientID")).Dot("Inc").Call()
+				return Id("d").Dot("srv").Dot("metrics").Dot("EntryRequestsTotal").Dot("WithLabelValues").Call(Lit("json-rpc"), Lit(reason), Id("clientID")).Dot("Inc").Call()
+			}, func(lg *Group) {
+				lg.If(Id("logger").Op(":=").Qual(srvctxPkgPath, "FromCtx").Types(Op("*").Qual(PackageSlog, "Logger")).Call(Id(VarNameFtx).Dot("Context").Call()).Op(";").Id("logger").Op("!=").Nil()).Block(
+					Id("logger").Dot("Error").Call(Lit("json-rpc request body could not be decoded"), Qual(PackageSlog, "Any").Call(Lit("error"), Err())),
+				)
 			})
-			bg.If(Id("srv").Dot("metrics").Op("!=").Nil()).Block(
-				Id("srv").Dot("metrics").Dot("BatchSize").Dot("WithLabelValues").Call(Lit("json-rpc"), Id("batchPath"), Id("clientID")).Dot("Observe").Call(Id("float64").Call(Len(Id("requests")))),
+			bg.If(Id("d").Dot("srv").Dot("metrics").Op("!=").Nil()).Block(
+				Id("d").Dot("srv").Dot("metrics").Dot("BatchSize").Dot("WithLabelValues").Call(Lit("json-rpc"), Id("d").Dot("path"), Id("clientID")).Dot("Observe").Call(Id("float64").Call(Len(Id("requests")))),
 			)
 			bg.If(Id("single")).BlockFunc(func(ig *Group) {
 				ig.If(Err().Op("=").Id("validateJsonRPCRequest").Call(Id("requests").Op("[").Lit(0).Op("]")).Op(";").Err().Op("!=").Nil()).BlockFunc(func(vg *Group) {
-					vg.If(Id("requests").Op("[").Lit(0).Op("]").Dot("ID").Op("==").Nil()).Block(
-						Id(VarNameFtx).Dot("Status").Call(Qual(PackageFiber, "StatusNoContent")),
-						Return(Nil()),
+					vg.If(Id("d").Dot("srv").Dot("metrics").Op("!=").Nil()).Block(
+						Id("d").Dot("srv").Dot("metrics").Dot("EntryRequestsTotal").Dot("WithLabelValues").Call(Lit("json-rpc"), Lit("invalid_request"), Id("clientID")).Dot("Inc").Call(),
 					)
-					vg.If(Id("srv").Dot("metrics").Op("!=").Nil()).Block(
-						Id("srv").Dot("metrics").Dot("EntryRequestsTotal").Dot("WithLabelValues").Call(Lit("json-rpc"), Lit("invalid_request"), Id("clientID")).Dot("Inc").Call(),
-					)
-					vg.Return(Id("sendHTTPError").Call(Id(VarNameFtx), Qual(PackageFiber, "StatusBadRequest"), Lit("invalid JSON-RPC request: ").Op("+").Err().Dot("Error").Call()))
+					vg.Id(VarNameFtx).Dot("Status").Call(Qual(PackageFiber, "StatusBadRequest"))
+					vg.Return(Id("sendResponse").Call(Id(VarNameFtx), Id("makeErrorResponseJsonRPC").Call(Id("requests").Op("[").Lit(0).Op("]").Dot("ID"), Id("invalidRequestError"), Lit("invalid JSON-RPC request: ").Op("+").Err().Dot("Error").Call(), Nil())))
 				})
 				ig.Defer().Func().Params().Block(
-					If(Id("srv").Dot("metrics").Op("!=").Nil()).Block(
-						Id("srv").Dot("metrics").Dot("EntryRequestsTotal").Dot("WithLabelValues").Call(Lit("json-rpc"), Lit("ok"), Id("clientID")).Dot("Inc").Call(),
+					If(Id("d").Dot("srv").Dot("metrics").Op("!=").Nil()).Block(
+						Id("d").Dot("srv").Dot("metrics").Dot("EntryRequestsTotal").Dot("WithLabelValues").Call(Lit("json-rpc"), Lit("ok"), Id("clientID")).Dot("Inc").Call(),
 					),
 				).Call()
-				ig.Return(Id("sendJSONRPCResponse").Call(Id(VarNameFtx), Id("requests").Op("[").Lit(0).Op("]").Dot("ID"), Id("srv").Dot("doSingleBatch").Call(Id(VarNameFtx).Dot("Context").Call(), Id("requests").Op("[").Lit(0).Op("]"), Id("methods"))))
+				ig.Return(Id("sendJSONRPCResponse").Call(Id(VarNameFtx), Id("requests").Op("[").Lit(0).Op("]").Dot("ID"), Id("d").Dot("srv").Dot("doSingleBatch").Call(Id(VarNameFtx).Dot("Context").Call(), Id("requests").Op("[").Lit(0).Op("]"), Id("methods"))))
 			})
 			bg.Defer().Func().Params().Block(
-				If(Id("srv").Dot("metrics").Op("!=").Nil()).Block(
-					Id("srv").Dot("metrics").Dot("EntryRequestsTotal").Dot("WithLabelValues").Call(Lit("json-rpc"), Lit("ok"), Id("clientID")).Dot("Inc").Call(),
+				If(Id("d").Dot("srv").Dot("metrics").Op("!=").Nil()).Block(
+					Id("d").Dot("srv").Dot("metrics").Dot("EntryRequestsTotal").Dot("WithLabelValues").Call(Lit("json-rpc"), Lit("ok"), Id("clientID")).Dot("Inc").Call(),
 				),
 			).Call()
-			bg.Return(Id("sendResponse").Call(Id(VarNameFtx), Id("srv").Dot("doBatch").Call(Id(VarNameFtx), Id("requests"), Id("methods"))))
+			bg.Return(Id("sendResponse").Call(Id(VarNameFtx), Id("d").Dot("srv").Dot("doBatch").Call(Id(VarNameFtx), Id("requests"), Id("methods"))))
 		})
-}
-
-func (r *transportRenderer) toLowercaseMethodFunc() (c Code) {
-
-	return Func().Id("toLowercaseMethod").
-		Params(Id("s").String()).
-		Params(String()).
-		Block(
-			Return(Qual(PackageStrings, "ToLower").Call(Id("s"))),
-		)
 }
 
 func (r *transportRenderer) validateJSONRPCRequestFunc() (c Code) {
@@ -399,6 +409,36 @@ func (r *transportRenderer) makeErrorResponseJSONRPCFunc() (c Code) {
 func (r *transportRenderer) methodIsJSONRPCForContract(contract *model.Contract, method *model.Method) (ok bool) {
 
 	return model.MethodIsJSONRPC(r.project, contract, method)
+}
+
+// contractHasJSONRPCMethods — у контракта есть хотя бы один JSON-RPC метод:
+// пустое множество не порождает ни batch-диспетчер, ни маршрут, ни mount-запись.
+func (r *baseRenderer) contractHasJSONRPCMethods(contract *model.Contract) (ok bool) {
+
+	for _, method := range methodsSorted(contract.Methods) {
+		if model.MethodIsJSONRPC(r.project, contract, method) {
+			return true
+		}
+	}
+	return false
+}
+
+// mountHasJSONRPCMethods — в scope mount попадает хотя бы один метод
+// хоть одного jsonRPC-контракта; иначе mount не регистрируется вовсе.
+func (r *baseRenderer) mountHasJSONRPCMethods(mount string) (ok bool) {
+
+	for _, contract := range r.contractsSorted() {
+		if !model.IsAnnotationSet(r.project, contract, nil, nil, model.TagServerJSONRPC) {
+			continue
+		}
+		if !r.contractHasJSONRPCMethods(contract) {
+			continue
+		}
+		if model.ContractInJSONRPCBatchScope(model.JSONRPCContractPrefix(r.project, contract), mount) {
+			return true
+		}
+	}
+	return false
 }
 
 // jsonRPCOverlayKeys — header/cookie keys для requestOverlay.
@@ -453,7 +493,7 @@ func overlayKeyToFieldName(key string) (s string) {
 	return strings.Join(parts, "")
 }
 
-func writeJSONRPCEnvelopeDecode(bg *Group, streamPkg string, maxBatch Code, ifMetrics func(g *Group, stmt Code), metricInc func(reason string) Code) {
+func writeJSONRPCEnvelopeDecode(bg *Group, streamPkg string, maxBatch Code, ifMetrics func(g *Group, stmt Code), metricInc func(reason string) Code, logParse func(g *Group)) {
 
 	bg.Id("bodyStream").Op(":=").Id("decodeBodyReader").Call(Id(VarNameFtx))
 	bg.If(List(Id("requests"), Id("single"), Err()).Op("=").Qual(streamPkg, "DecodeEnvelope").Types(Id("baseJSONRPC")).Call(Id("bodyStream"), maxBatch).Op(";").Err().Op("!=").Nil()).BlockFunc(func(ig *Group) {
@@ -479,8 +519,10 @@ func writeJSONRPCEnvelopeDecode(bg *Group, streamPkg string, maxBatch Code, ifMe
 				cg.Return(Id("sendResponse").Call(Id(VarNameFtx), Id("makeErrorResponseJsonRPC").Call(Nil(), Id("parseError"), Lit("request body could not be decoded: expected { or ["), Nil())))
 			}),
 			Default().BlockFunc(func(cg *Group) {
+				// Сырая причина декодирования — только в лог: клиенту фиксированный текст.
+				logParse(cg)
 				ifMetrics(cg, metricInc("parse_error"))
-				cg.Return(Id("sendResponse").Call(Id(VarNameFtx), Id("makeErrorResponseJsonRPC").Call(Nil(), Id("parseError"), Lit("request body could not be decoded: ").Op("+").Err().Dot("Error").Call(), Nil())))
+				cg.Return(Id("sendResponse").Call(Id(VarNameFtx), Id("makeErrorResponseJsonRPC").Call(Nil(), Id("parseError"), Lit("request body could not be decoded"), Nil())))
 			}),
 		)
 	})

@@ -60,6 +60,7 @@ func TestHTTPMethodNotFoundStatus(t *testing.T) {
 	server := runtime.NewEngine(runtime.Implementation{Name: "demo", Version: "1.0.0"})
 	body := []byte(`{"jsonrpc":"2.0","id":2,"method":"no/such","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`)
 	req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("Mcp-Protocol-Version", "2026-07-28")
 	req.Header.Set("Mcp-Method", "no/such")
@@ -86,6 +87,7 @@ func TestToolsCallAndMRTR(t *testing.T) {
 
 	missingCaps := []byte(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"echo","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`)
 	missReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(missingCaps))
+	missReq.Header.Set("Content-Type", "application/json")
 	missReq.Header.Set("Accept", "application/json, text/event-stream")
 	missReq.Header.Set("Mcp-Protocol-Version", "2026-07-28")
 	missReq.Header.Set("Mcp-Method", "tools/call")
@@ -98,6 +100,7 @@ func TestToolsCallAndMRTR(t *testing.T) {
 
 	body := []byte(`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"echo","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{"elicitation":{"form":{}}}}}}`)
 	req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("Mcp-Protocol-Version", "2026-07-28")
 	req.Header.Set("Mcp-Method", "tools/call")
@@ -131,6 +134,7 @@ func TestUnsupportedVersion(t *testing.T) {
 	server := runtime.NewEngine(runtime.Implementation{Name: "demo", Version: "1.0.0"})
 	body := []byte(`{"jsonrpc":"2.0","id":9,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"1900-01-01","io.modelcontextprotocol/clientCapabilities":{}}}}`)
 	req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("Mcp-Protocol-Version", "1900-01-01")
 	req.Header.Set("Mcp-Method", "server/discover")
@@ -148,6 +152,7 @@ func TestOriginRejectedWithoutAllowlist(t *testing.T) {
 
 	server := runtime.NewEngine(runtime.Implementation{Name: "demo", Version: "1.0.0"})
 	req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(discoverBody()))
+	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("Mcp-Protocol-Version", "2026-07-28")
 	req.Header.Set("Mcp-Method", "server/discover")
@@ -326,7 +331,7 @@ func TestHandleCancelledNotification(t *testing.T) {
 
 	server := runtime.NewEngine(runtime.Implementation{Name: "demo", Version: "1.0.0"})
 	cancelled := make(chan struct{})
-	server.Cancels.Track(json.RawMessage(`7`), func() { close(cancelled) })
+	server.Cancels.Track("", json.RawMessage(`7`), func() { close(cancelled) })
 	var msg runtime.Message
 	var decodeErr error
 	if msg, decodeErr = runtime.DecodeMessage([]byte(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}`)); decodeErr != nil {
@@ -356,6 +361,7 @@ func TestHTTPNotificationAccepted(t *testing.T) {
 		`{"jsonrpc":"2.0","method":"notifications/roots/list_changed"}`,
 	} {
 		req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader([]byte(payload)))
+		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "application/json, text/event-stream")
 		rec := httptest.NewRecorder()
 		server.Handler().ServeHTTP(rec, req)
@@ -365,5 +371,162 @@ func TestHTTPNotificationAccepted(t *testing.T) {
 		if rec.Body.Len() != 0 {
 			t.Fatalf("нотификация не должна получать ответ, body=%s", rec.Body.String())
 		}
+	}
+}
+
+// TestHTTPCancelWithSessionID — notifications/cancelled с Mcp-Session-Id
+// отменяет in-flight tools/call: реестр отмен ключуется по (scope, id).
+func TestHTTPCancelWithSessionID(t *testing.T) {
+
+	server := runtime.NewEngine(runtime.Implementation{Name: "demo", Version: "1.0.0"})
+	server.EnsureCapabilities(false)
+	handler := server.Handler()
+	toolStarted := make(chan struct{})
+	toolCancelled := make(chan struct{})
+	server.Tools = []runtime.Tool{{Name: "slow", InputSchema: runtime.JSONSchema{Type: "object"}}}
+	server.CallTool = func(ctx context.Context, _name string, _arguments json.RawMessage, _meta runtime.RequestMeta) (result runtime.CallToolResult, err error) {
+		close(toolStarted)
+		<-ctx.Done()
+		close(toolCancelled)
+		return runtime.CallToolResult{}, ctx.Err()
+	}
+
+	initReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader([]byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2026-07-28","clientInfo":{"name":"test","version":"1.0.0"}}}`)))
+	initReq.Header.Set("Content-Type", "application/json")
+	initReq.Header.Set("Accept", "application/json, text/event-stream")
+	initRec := httptest.NewRecorder()
+	handler.ServeHTTP(initRec, initReq)
+	if initRec.Code != http.StatusOK {
+		t.Fatalf("initialize: status=%d body=%s", initRec.Code, initRec.Body.String())
+	}
+	sessionID := initRec.Header().Get("Mcp-Session-Id")
+	if sessionID == "" {
+		t.Fatal("initialize должен выдать Mcp-Session-Id")
+	}
+
+	callReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader([]byte(`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"slow","arguments":{},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}`)))
+	callReq.Header.Set("Content-Type", "application/json")
+	callReq.Header.Set("Accept", "application/json, text/event-stream")
+	callReq.Header.Set("Mcp-Protocol-Version", "2026-07-28")
+	callReq.Header.Set("Mcp-Method", "tools/call")
+	callReq.Header.Set("Mcp-Name", "slow")
+	callReq.Header.Set("Mcp-Session-Id", sessionID)
+	callRec := httptest.NewRecorder()
+	callDone := make(chan struct{})
+	go func() {
+		handler.ServeHTTP(callRec, callReq)
+		close(callDone)
+	}()
+	<-toolStarted
+
+	cancelReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader([]byte(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":7}}`)))
+	cancelReq.Header.Set("Content-Type", "application/json")
+	cancelReq.Header.Set("Accept", "application/json, text/event-stream")
+	cancelReq.Header.Set("Mcp-Session-Id", sessionID)
+	cancelRec := httptest.NewRecorder()
+	handler.ServeHTTP(cancelRec, cancelReq)
+	if cancelRec.Code != http.StatusAccepted {
+		t.Fatalf("cancelled: status=%d body=%s", cancelRec.Code, cancelRec.Body.String())
+	}
+	select {
+	case <-toolCancelled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("in-flight tools/call не отменён нотификацией с сессией")
+	}
+	<-callDone
+}
+
+// TestHTTPDiscoverTTLMsEffective — discover отдаёт эффективный TTL сессий,
+// а не сырой TTLMs: нулевой TTLMs — дефолтные 60000.
+func TestHTTPDiscoverTTLMsEffective(t *testing.T) {
+
+	server := runtime.NewEngine(runtime.Implementation{Name: "demo", Version: "1.0.0"})
+	server.TTLMs = 0
+	req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(discoverBody()))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	rec := httptest.NewRecorder()
+	server.Handler().ServeHTTP(rec, req)
+	if !strings.Contains(rec.Body.String(), `"ttlMs":60000`) {
+		t.Fatalf("discover должен отдавать эффективный TTL, body=%s", rec.Body.String())
+	}
+}
+
+// TestHTTPSecondEventStreamConflict — второй GET-стрим на живую сессию
+// отвечает 409, а не молча лишает первый поток отмены.
+func TestHTTPSecondEventStreamConflict(t *testing.T) {
+
+	server := runtime.NewEngine(runtime.Implementation{Name: "demo", Version: "1.0.0"})
+	handler := server.Handler()
+	initReq := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader([]byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2026-07-28","clientInfo":{"name":"test","version":"1.0.0"}}}`)))
+	initReq.Header.Set("Content-Type", "application/json")
+	initReq.Header.Set("Accept", "application/json, text/event-stream")
+	initRec := httptest.NewRecorder()
+	handler.ServeHTTP(initRec, initReq)
+	sessionID := initRec.Header().Get("Mcp-Session-Id")
+	if sessionID == "" {
+		t.Fatalf("initialize должен выдать сессию: body=%s", initRec.Body.String())
+	}
+
+	firstCtx, cancelFirst := context.WithCancel(context.Background())
+	defer cancelFirst()
+	firstReq := httptest.NewRequest(http.MethodGet, "/mcp", nil).WithContext(firstCtx)
+	firstReq.Header.Set("Accept", "text/event-stream")
+	firstReq.Header.Set("Mcp-Session-Id", sessionID)
+	firstRec := httptest.NewRecorder()
+	firstDone := make(chan struct{})
+	go func() {
+		handler.ServeHTTP(firstRec, firstReq)
+		close(firstDone)
+	}()
+	time.Sleep(100 * time.Millisecond)
+
+	secondReq := httptest.NewRequest(http.MethodGet, "/mcp", nil)
+	secondReq.Header.Set("Accept", "text/event-stream")
+	secondReq.Header.Set("Mcp-Session-Id", sessionID)
+	secondRec := httptest.NewRecorder()
+	handler.ServeHTTP(secondRec, secondReq)
+	if secondRec.Code != http.StatusConflict {
+		t.Fatalf("второй стрим на живую сессию должен отвечать 409, получено %d body=%s", secondRec.Code, secondRec.Body.String())
+	}
+	cancelFirst()
+	<-firstDone
+}
+
+// TestHTTPBodyLimit — тело больше 1 МиБ сигнализируется явным 413, пограничное
+// тело ровно в лимит не отклоняется как переполнение.
+func TestHTTPBodyLimit(t *testing.T) {
+
+	server := runtime.NewEngine(runtime.Implementation{Name: "demo", Version: "1.0.0"})
+	server.EnsureCapabilities(false)
+	handler := server.Handler()
+
+	oversize := make([]byte, (1<<20)+1)
+	for i := range oversize {
+		oversize[i] = 'x'
+	}
+	big := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(oversize))
+	big.Header.Set("Content-Type", "application/json")
+	big.Header.Set("Accept", "application/json, text/event-stream")
+	bigRec := httptest.NewRecorder()
+	handler.ServeHTTP(bigRec, big)
+	if bigRec.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("expected 413, got %d body=%s", bigRec.Code, bigRec.Body.String())
+	}
+	if !strings.Contains(bigRec.Body.String(), "request body exceeds 1 MiB") {
+		t.Fatalf("expected explicit limit error, body=%s", bigRec.Body.String())
+	}
+
+	exact := make([]byte, 1<<20)
+	for i := range exact {
+		exact[i] = 'x'
+	}
+	limit := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(exact))
+	limit.Header.Set("Content-Type", "application/json")
+	limit.Header.Set("Accept", "application/json, text/event-stream")
+	limitRec := httptest.NewRecorder()
+	handler.ServeHTTP(limitRec, limit)
+	if limitRec.Code == http.StatusRequestEntityTooLarge {
+		t.Fatalf("body at the limit must not be rejected as overflow")
 	}
 }

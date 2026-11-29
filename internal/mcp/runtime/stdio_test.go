@@ -5,8 +5,12 @@ package runtime_test
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"tgp/internal/mcp/runtime"
 )
@@ -44,4 +48,65 @@ func TestStdioNotificationsSilent(t *testing.T) {
 	if !answered["initialize"] || !answered["method-not-found"] {
 		t.Fatalf("ответы на запросы потеряны: %v", answered)
 	}
+}
+
+// TestStdioShutdownUnblocksScan — shutdown не ждёт заблокированный scanner.Scan:
+// отмена контекста завершает ServeStdio сразу.
+func TestStdioShutdownUnblocksScan(t *testing.T) {
+
+	server := runtime.NewEngine(runtime.Implementation{Name: "demo", Version: "1.0.0"})
+	stdin, stdinWriter, _ := os.Pipe()
+	defer stdinWriter.Close()
+	defer stdin.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- server.ServeStdio(ctx, stdin, io.Discard)
+	}()
+	time.Sleep(50 * time.Millisecond)
+	cancel()
+	select {
+	case serveErr := <-done:
+		if !errors.Is(serveErr, context.Canceled) {
+			t.Fatalf("shutdown должен вернуть context.Canceled, получено %v", serveErr)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("ServeStdio не завершился по отмене контекста: Scan блокирует shutdown")
+	}
+}
+
+// TestStdioConcurrentShutdown — запросы, пришедшие под отмену контекста, не
+// устраивают гонку Add/Wait: спавн воркеров живёт только в главном потоке
+// (детектится только под -race).
+func TestStdioConcurrentShutdown(t *testing.T) {
+
+	server := runtime.NewEngine(runtime.Implementation{Name: "demo", Version: "1.0.0"})
+	stdin, stdinWriter, pipeErr := os.Pipe()
+	if pipeErr != nil {
+		t.Fatal(pipeErr)
+	}
+	defer stdin.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- server.ServeStdio(ctx, stdin, io.Discard)
+	}()
+	go func() {
+		request := []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize"}` + "\n")
+		for range 512 {
+			if _, writeErr := stdinWriter.Write(request); writeErr != nil {
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	select {
+	case doneErr := <-done:
+		_ = doneErr // важен сам факт остановки, а не причина
+	case <-time.After(2 * time.Second):
+		t.Fatal("ServeStdio не завершился по отмене контекста")
+	}
+	stdinWriter.Close()
 }

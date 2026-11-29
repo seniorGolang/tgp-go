@@ -60,9 +60,14 @@ func (r *ClientRenderer) RenderExchange(contract *model.Contract) (err error) {
 		}
 		fields := r.fieldsResult(method)
 		if isStream {
-			// response нужен только client-stream (streamFinalResult в wsClientInputMethod);
-			// server/bidi отбрасывают sync non-chan results (streamClientResults).
+			// response нужен client-stream (streamFinalResult) и server/bidi стримам:
+			// non-chan результаты доставляются ack-сообщением до начала потока.
 			if model.MethodStreamMode(r.project, contract, method) != model.StreamModeClient {
+				fields = r.fieldsStreamResult(method)
+				if len(fields) == 0 {
+					continue
+				}
+				srcFile.Add(r.exchange(ctx, contract, r.responseStructName(contract, method), fields, false)).Line()
 				continue
 			}
 			fields = r.fieldsStreamResult(method)
@@ -159,9 +164,6 @@ func (r *ClientRenderer) structField(ctx context.Context, field exchangeField, t
 			s.Add(r.fieldType(ctx, field.typeID, field.numberOfPointers, false))
 		}
 		s.Tag(fieldTags)
-	}
-	if field.isEllipsis {
-		s.Comment("This field was defined with ellipsis (...).")
 	}
 	return s
 }

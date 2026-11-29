@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"maps"
 	"slices"
 	"sort"
@@ -15,23 +16,16 @@ import (
 	"time"
 )
 
-// ToolFunc обрабатывает tools/call.
 type ToolFunc func(ctx context.Context, name string, arguments json.RawMessage, meta RequestMeta) (result CallToolResult, err error)
 
-// ResourceReadFunc читает resource.
 type ResourceReadFunc func(ctx context.Context, uri string, meta RequestMeta) (contents []ResourceContents, err error)
 
-// PromptGetFunc возвращает prompt messages.
 type PromptGetFunc func(ctx context.Context, name string, arguments map[string]string, meta RequestMeta) (description string, messages []PromptMessage, err error)
 
-// CompleteFunc обрабатывает completion/complete.
-// refKey — уже извлечённый ключ маршрутизации (prompt name / resource uri).
 type CompleteFunc func(ctx context.Context, refKey string, ref CompletionRef, argument CompleteArgument, completeCtx CompleteContext, meta RequestMeta) (completion Completion, err error)
 
-// ResourcesListFunc — динамический resources/list.
 type ResourcesListFunc func(ctx context.Context, cursor string, meta RequestMeta) (resources []Resource, nextCursor string, err error)
 
-// Engine — MCP protocol engine (stdio + HTTP).
 type Engine struct {
 	Info          Implementation
 	Capabilities  ServerCapabilities
@@ -46,7 +40,7 @@ type Engine struct {
 	Resources     []Resource
 	Templates     []ResourceTemplate
 	Prompts       []Prompt
-	ToolHeaders   map[string]map[string]string // toolName -> jsonPath -> headerName
+	ToolHeaders   map[string]map[string]string
 	CallTool      ToolFunc
 	ReadResource  ResourceReadFunc
 	GetPrompt     PromptGetFunc
@@ -58,16 +52,30 @@ type Engine struct {
 	Hub           *Hub
 	Cancels       *CancelRegistry
 	Authorize     func(token string) error
-	ListPageSize  int // размер страницы tools/prompts/templates/static resources; 0 = без нарезки
+	ListPageSize  int
 	methods       map[string]func(context.Context, Message, RequestMeta, Emitter) error
 	skills        skillSource
 	tasks         TaskStore
 	resourceMeta  *ProtectedResource
 	sessMu        sync.Mutex
-	sessions      map[string]context.CancelFunc // идентификатор сессии → отмена потока событий
+	janitorOnce   sync.Once
+	taskSweepOnce sync.Once
+	sessions      map[string]*mcpSession
+	streamMu      sync.Mutex
+	activeStreams int
+	maxStreams    int
 }
 
-// NewEngine создаёт server с дефолтами.
+type mcpSession struct {
+	cancel   context.CancelFunc
+	deadline time.Time
+	subject  string
+}
+
+const defaultMaxStreams = 64
+
+var sessionSweepPeriod = time.Minute
+
 func NewEngine(info Implementation) (server *Engine) {
 
 	server = &Engine{
@@ -80,7 +88,7 @@ func NewEngine(info Implementation) (server *Engine) {
 		Cancels:     NewCancelRegistry(),
 		ToolHeaders: map[string]map[string]string{},
 		OriginAllow: map[string]struct{}{},
-		sessions:    map[string]context.CancelFunc{},
+		sessions:    map[string]*mcpSession{},
 	}
 	server.methods = map[string]func(context.Context, Message, RequestMeta, Emitter) error{
 		"initialize":               server.handleInitialize,
@@ -100,38 +108,33 @@ func NewEngine(info Implementation) (server *Engine) {
 	return server
 }
 
-// NotifyToolsChanged публикует list_changed.
 func (s *Engine) NotifyToolsChanged() {
 
 	s.Hub.NotifyToolsListChanged()
 }
 
-// NotifyPromptsChanged публикует prompts list_changed.
 func (s *Engine) NotifyPromptsChanged() {
 
 	s.Hub.NotifyPromptsListChanged()
 }
 
-// NotifyResourcesChanged публикует resources list_changed.
 func (s *Engine) NotifyResourcesChanged() {
 
 	s.Hub.NotifyResourcesListChanged()
 }
 
-// NotifyResourceUpdated публикует resource updated.
 func (s *Engine) NotifyResourceUpdated(uri string) {
 
 	s.Hub.NotifyResourceUpdated(uri)
 }
 
-// Handle обрабатывает одно inbound message.
 func (s *Engine) Handle(ctx context.Context, msg Message, emitter Emitter) (err error) {
 
 	if msg.Method == "notifications/cancelled" {
 		return s.handleCancelled(ctx, msg, RequestMeta{}, emitter)
 	}
 	if msg.IsNotification() {
-		return nil // спека JSON-RPC/MCP: на нотификации не отвечают — ни результатом, ни ошибкой
+		return nil
 	}
 	meta, metaErr := ParseRequestMeta(msg.Params)
 	if metaErr != nil {
@@ -144,18 +147,42 @@ func (s *Engine) Handle(ctx context.Context, msg Message, emitter Emitter) (err 
 	if !ok {
 		return s.replyError(emitter, msg.ID, MethodNotFound(msg.Method))
 	}
+	scope := connScopeFromCtx(ctx)
 	reqCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	s.Cancels.Track(msg.ID, cancel)
-	defer s.Cancels.Untrack(msg.ID)
+	s.Cancels.Track(scope, msg.ID, cancel)
+	defer s.Cancels.Untrack(scope, msg.ID)
 	reqCtx = WithProgressSink(reqCtx, AttachProgress(emitter, meta.ProgressToken))
-	if err = handler(reqCtx, msg, meta, emitter); err != nil {
+
+	if err = s.invokeHandler(reqCtx, handler, msg, meta, emitter); err != nil {
 		if protocol, ok := AsProtocolError(err); ok {
 			return s.replyError(emitter, msg.ID, protocol)
 		}
-		return s.replyError(emitter, msg.ID, NewProtocolError(ErrorInternal, err.Error(), nil))
+
+		slog.Error("mcp: handler failed", slog.String("method", msg.Method), slog.Any("error", err))
+		return s.replyError(emitter, msg.ID, NewProtocolError(ErrorInternal, "internal error", nil))
 	}
 	return nil
+}
+
+func (s *Engine) verifyRequestState(state string) (revealed json.RawMessage, err error) {
+
+	if len(s.StateKey) == 0 {
+		err = errors.New("requestState rejected: state key is not configured")
+		return
+	}
+	return OpenState(s.StateKey, state)
+}
+
+func (s *Engine) invokeHandler(ctx context.Context, handler func(context.Context, Message, RequestMeta, Emitter) error, msg Message, meta RequestMeta, emitter Emitter) (err error) {
+
+	defer func() {
+		if rec := recover(); rec != nil {
+			err = NewProtocolError(ErrorInternal, "internal error", nil)
+		}
+	}()
+	err = handler(ctx, msg, meta, emitter)
+	return err
 }
 
 func (s *Engine) replyError(emitter Emitter, id json.RawMessage, protocol *ProtocolError) (err error) {
@@ -190,16 +217,13 @@ func (s *Engine) handleDiscover(ctx context.Context, msg Message, meta RequestMe
 		SupportedVersions: append([]string{}, s.Supported...),
 		Capabilities:      s.Capabilities,
 		Instructions:      s.Instructions,
-		TTLMs:             s.TTLMs,
+		TTLMs:             s.ttlMs(),
 		CacheScope:        s.CacheScope,
 		Meta:              s.withServerMeta(nil),
 	}
 	return s.replyResult(emitter, msg.ID, result)
 }
 
-// handleInitialize — стандартная рамка протокола (план Н7.6): согласование
-// версии и возможностей. Клиент просит версию — известная возвращается,
-// неизвестная — сервер отвечает своей новейшей.
 func (s *Engine) handleInitialize(ctx context.Context, msg Message, meta RequestMeta, emitter Emitter) (err error) {
 
 	_ = ctx
@@ -228,7 +252,6 @@ func (s *Engine) handleInitialize(ctx context.Context, msg Message, meta Request
 	})
 }
 
-// handlePing — проверка живости соединения: пустой результат.
 func (s *Engine) handlePing(ctx context.Context, msg Message, meta RequestMeta, emitter Emitter) (err error) {
 
 	_ = ctx
@@ -236,22 +259,35 @@ func (s *Engine) handlePing(ctx context.Context, msg Message, meta RequestMeta, 
 	return s.replyResult(emitter, msg.ID, EmptyResult{ResultType: ResultComplete})
 }
 
-// versionSupported сообщает, что версия протокола принимается сервером.
 func (s *Engine) versionSupported(version string) (ok bool) {
 
 	return slices.Contains(s.Supported, version)
 }
 
-// latestVersion — новейшая версия протокола сервера.
 func (s *Engine) latestVersion() (version string) {
 
+	if len(s.Supported) == 0 {
+		return ProtocolVersion
+	}
 	version = s.Supported[0]
 	return version
 }
 
-// startSession открывает сессию стандартной рамки: случайный идентификатор,
-// поток событий пока не открыт.
-func (s *Engine) startSession() (id string) {
+func (s *Engine) sessionTTL() (ttl time.Duration) {
+
+	ttl = time.Duration(s.TTLMs) * time.Millisecond
+	if ttl <= 0 {
+		ttl = time.Minute
+	}
+	return ttl
+}
+
+func (s *Engine) ttlMs() (ms int) {
+
+	return int(s.sessionTTL() / time.Millisecond)
+}
+
+func (s *Engine) startSession(subject string) (id string) {
 
 	raw := make([]byte, 16)
 	if _, randErr := rand.Read(raw); randErr != nil {
@@ -260,42 +296,101 @@ func (s *Engine) startSession() (id string) {
 	sessionID := hex.EncodeToString(raw)
 	s.sessMu.Lock()
 	defer s.sessMu.Unlock()
-	s.sessions[sessionID] = nil
+	s.sessions[sessionID] = &mcpSession{deadline: time.Now().Add(s.sessionTTL()), subject: subject}
+	s.janitorOnce.Do(func() {
+		go s.sweepSessionsLoop()
+	})
 	return sessionID
 }
 
-// sessionAlive сообщает, что сессия открыта.
-func (s *Engine) sessionAlive(sessionID string) (alive bool) {
+func (s *Engine) sweepSessionsLoop() {
 
-	s.sessMu.Lock()
-	defer s.sessMu.Unlock()
-	_, alive = s.sessions[sessionID]
-	return alive
+	ticker := time.NewTicker(sessionSweepPeriod)
+	defer ticker.Stop()
+	for range ticker.C {
+		s.sweepSessions()
+	}
 }
 
-// attachStream привязывает отмену потока событий к сессии.
-func (s *Engine) attachStream(sessionID string, cancel context.CancelFunc) {
+func (s *Engine) sweepSessions() {
 
+	now := time.Now()
 	s.sessMu.Lock()
 	defer s.sessMu.Unlock()
-	s.sessions[sessionID] = cancel
+	for sessionID, session := range s.sessions {
+		if now.After(session.deadline) {
+			if session.cancel != nil {
+				session.cancel()
+			}
+			delete(s.sessions, sessionID)
+		}
+	}
 }
 
-// closeSession закрывает сессию: поток событий отменяется; сессии нет —
-// false (клиент инициализирует заново).
-func (s *Engine) closeSession(sessionID string) (closed bool) {
+func (s *Engine) sessionAlive(sessionID, subject string) (alive bool) {
 
 	s.sessMu.Lock()
 	defer s.sessMu.Unlock()
-	cancel, alive := s.sessions[sessionID]
-	if !alive {
+	session, ok := s.sessions[sessionID]
+	if !ok {
+		return false
+	}
+	if time.Now().After(session.deadline) {
+		if session.cancel != nil {
+			session.cancel()
+		}
+		delete(s.sessions, sessionID)
+		return false
+	}
+	return session.subject == subject
+}
+
+func (s *Engine) attachIfAlive(sessionID, subject string, cancel context.CancelFunc) (alive bool, busy bool) {
+
+	s.sessMu.Lock()
+	defer s.sessMu.Unlock()
+	session, ok := s.sessions[sessionID]
+	if !ok {
+		return false, false
+	}
+	if time.Now().After(session.deadline) {
+		if session.cancel != nil {
+			session.cancel()
+		}
+		delete(s.sessions, sessionID)
+		return false, false
+	}
+	if session.subject != subject {
+		return false, false
+	}
+	if session.cancel != nil {
+		return true, true
+	}
+	session.cancel = cancel
+	return true, false
+}
+
+func (s *Engine) closeSession(sessionID, subject string) (closed bool) {
+
+	s.sessMu.Lock()
+	defer s.sessMu.Unlock()
+	session, alive := s.sessions[sessionID]
+	if !alive || session.subject != subject {
 		return false
 	}
 	delete(s.sessions, sessionID)
-	if cancel != nil {
-		cancel()
+	if session.cancel != nil {
+		session.cancel()
 	}
 	return true
+}
+
+func (s *Engine) maxActiveStreams() (limit int) {
+
+	if s.maxStreams > 0 {
+		return s.maxStreams
+	}
+	return defaultMaxStreams
 }
 
 func (s *Engine) handleToolsList(ctx context.Context, msg Message, meta RequestMeta, emitter Emitter) (err error) {
@@ -319,7 +414,7 @@ func (s *Engine) handleToolsList(ctx context.Context, msg Message, meta RequestM
 		ResultType: ResultComplete,
 		Tools:      tools[start:end],
 		NextCursor: next,
-		TTLMs:      s.TTLMs,
+		TTLMs:      s.ttlMs(),
 		CacheScope: s.CacheScope,
 		Meta:       s.withServerMeta(nil),
 	})
@@ -342,8 +437,15 @@ func (s *Engine) handleToolsCall(ctx context.Context, msg Message, meta RequestM
 	if s.CallTool == nil {
 		return MethodNotFound("tools/call")
 	}
-	if len(params.InputResponses) > 0 || params.RequestState != "" {
-		ctx = WithInput(ctx, InputBundle{Responses: params.InputResponses, State: params.RequestState})
+	if params.RequestState != "" {
+
+		var revealed json.RawMessage
+		if revealed, err = s.verifyRequestState(params.RequestState); err != nil {
+			return InvalidParams(err.Error(), nil)
+		}
+		ctx = WithInput(ctx, InputBundle{Responses: params.InputResponses, State: params.RequestState, Revealed: revealed})
+	} else if len(params.InputResponses) > 0 {
+		ctx = WithInput(ctx, InputBundle{Responses: params.InputResponses})
 	}
 	var result CallToolResult
 	if result, err = s.CallTool(ctx, params.Name, params.Arguments, meta); err != nil {
@@ -403,7 +505,7 @@ func (s *Engine) handleResourcesList(ctx context.Context, msg Message, meta Requ
 		ResultType: ResultComplete,
 		Resources:  resources,
 		NextCursor: next,
-		TTLMs:      s.TTLMs,
+		TTLMs:      s.ttlMs(),
 		CacheScope: s.CacheScope,
 		Meta:       s.withServerMeta(nil),
 	})
@@ -422,8 +524,15 @@ func (s *Engine) handleResourcesRead(ctx context.Context, msg Message, meta Requ
 	if s.ReadResource == nil {
 		return MethodNotFound("resources/read")
 	}
-	if len(params.InputResponses) > 0 || params.RequestState != "" {
-		ctx = WithInput(ctx, InputBundle{Responses: params.InputResponses, State: params.RequestState})
+	if params.RequestState != "" {
+
+		var revealed json.RawMessage
+		if revealed, err = s.verifyRequestState(params.RequestState); err != nil {
+			return InvalidParams(err.Error(), nil)
+		}
+		ctx = WithInput(ctx, InputBundle{Responses: params.InputResponses, State: params.RequestState, Revealed: revealed})
+	} else if len(params.InputResponses) > 0 {
+		ctx = WithInput(ctx, InputBundle{Responses: params.InputResponses})
 	}
 	var contents []ResourceContents
 	if contents, err = s.ReadResource(ctx, params.URI, meta); err != nil {
@@ -443,7 +552,7 @@ func (s *Engine) handleResourcesRead(ctx context.Context, msg Message, meta Requ
 	return s.replyResult(emitter, msg.ID, ReadResourceResult{
 		ResultType: ResultComplete,
 		Contents:   contents,
-		TTLMs:      s.TTLMs,
+		TTLMs:      s.ttlMs(),
 		CacheScope: s.CacheScope,
 		Meta:       s.withServerMeta(nil),
 	})
@@ -470,7 +579,7 @@ func (s *Engine) handleTemplatesList(ctx context.Context, msg Message, meta Requ
 		ResultType:        ResultComplete,
 		ResourceTemplates: templates[start:end],
 		NextCursor:        next,
-		TTLMs:             s.TTLMs,
+		TTLMs:             s.ttlMs(),
 		CacheScope:        s.CacheScope,
 		Meta:              s.withServerMeta(nil),
 	})
@@ -497,7 +606,7 @@ func (s *Engine) handlePromptsList(ctx context.Context, msg Message, meta Reques
 		ResultType: ResultComplete,
 		Prompts:    prompts[start:end],
 		NextCursor: next,
-		TTLMs:      s.TTLMs,
+		TTLMs:      s.ttlMs(),
 		CacheScope: s.CacheScope,
 		Meta:       s.withServerMeta(nil),
 	})
@@ -525,8 +634,15 @@ func (s *Engine) handlePromptsGet(ctx context.Context, msg Message, meta Request
 	if s.GetPrompt == nil {
 		return MethodNotFound("prompts/get")
 	}
-	if len(params.InputResponses) > 0 || params.RequestState != "" {
-		ctx = WithInput(ctx, InputBundle{Responses: params.InputResponses, State: params.RequestState})
+	if params.RequestState != "" {
+
+		var revealed json.RawMessage
+		if revealed, err = s.verifyRequestState(params.RequestState); err != nil {
+			return InvalidParams(err.Error(), nil)
+		}
+		ctx = WithInput(ctx, InputBundle{Responses: params.InputResponses, State: params.RequestState, Revealed: revealed})
+	} else if len(params.InputResponses) > 0 {
+		ctx = WithInput(ctx, InputBundle{Responses: params.InputResponses})
 	}
 	var description string
 	var messages []PromptMessage
@@ -626,8 +742,9 @@ func (s *Engine) handleSubscribe(ctx context.Context, msg Message, meta RequestM
 			return emitter.Notify(notification)
 		},
 	}
-	s.Hub.Add(sub)
-	defer s.Hub.Remove(msg.ID)
+	scope := connScopeFromCtx(ctx)
+	s.Hub.Add(scope, sub)
+	defer s.Hub.Remove(scope, msg.ID)
 	ticker := time.NewTicker(15 * time.Second)
 	defer ticker.Stop()
 	for {
@@ -658,11 +775,10 @@ func (s *Engine) handleCancelled(ctx context.Context, msg Message, meta RequestM
 	if err = json.Unmarshal(msg.Params, &params); err != nil {
 		return nil //nolint:nilerr // невалидный notifications/cancelled игнорируем по протоколу
 	}
-	s.Cancels.Cancel(params.RequestID)
+	s.Cancels.Cancel(connScopeFromCtx(ctx), params.RequestID)
 	return nil
 }
 
-// EnsureCapabilities выставляет capabilities по каталогу.
 func (s *Engine) EnsureCapabilities(listChanged bool) {
 
 	if len(s.Tools) > 0 || s.CallTool != nil {
@@ -679,8 +795,6 @@ func (s *Engine) EnsureCapabilities(listChanged bool) {
 	}
 }
 
-// ValidateOrigin проверяет Origin header (DNS rebinding): пустой Origin допустим;
-// непустой без allowlist или вне allowlist — запрещён.
 func (s *Engine) ValidateOrigin(origin string) (err error) {
 
 	if origin == "" {

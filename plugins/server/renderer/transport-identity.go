@@ -127,7 +127,7 @@ func (r *transportRenderer) renderIdentityHelpers(srcFile *GoFile) {
 		)
 
 	srcFile.Line().Func().Id("metricRoutePath").
-		Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx")).
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx")).
 		Params(Id("path").String()).
 		Block(
 			Line(),

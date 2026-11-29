@@ -33,7 +33,7 @@ func (r *contractRenderer) httpServeRequestBodyDecode(bg *Group, jsonPkg string,
 	case content.KindForm:
 		bg.If(Id("cl").Op(":=").Int64().Call(Id(VarNameFtx).Dot("Request").Call().Dot("Header").Dot("ContentLength").Call()).Op(";").Id("cl").Op(">").Id("bodyLimit").Call(Id(VarNameFtx))).Block(
 			Err().Op("=").Id("errBodyTooLarge"),
-		).Else().If(Err().Op("=").Id(VarNameFtx).Dot("BodyParser").Call(Op("&").Id("request")).Op(";").Err().Op("!=").Nil()).Block()
+		).Else().If(Err().Op("=").Id(VarNameFtx).Dot("Bind").Call().Dot("Body").Call(Op("&").Id("request")).Op(";").Err().Op("!=").Nil()).Block()
 		bg.If(Err().Op("!=").Nil()).BlockFunc(writeBadRequest)
 	case content.KindXML:
 		bg.Id("bodyStream").Op(":=").Id("decodeBodyReader").Call(Id(VarNameFtx))
@@ -62,7 +62,7 @@ func (r *contractRenderer) httpServeResponseEncode(method *model.Method, resKind
 	srvctxPkgPath := r.pkgPath(r.outDir) + "/srvctx"
 	writeErr := func() *Statement {
 		return If(Err().Op("!=").Nil()).BlockFunc(func(ig *Group) {
-			ig.If(Id("logger").Op(":=").Qual(srvctxPkgPath, "FromCtx").Types(Op("*").Qual(PackageSlog, "Logger")).Call(Id(VarNameFtx).Dot("UserContext").Call()).Op(";").Id("logger").Op("!=").Nil()).Block(
+			ig.If(Id("logger").Op(":=").Qual(srvctxPkgPath, "FromCtx").Types(Op("*").Qual(PackageSlog, "Logger")).Call(Id(VarNameFtx).Dot("Context").Call()).Op(";").Id("logger").Op("!=").Nil()).Block(
 				Id("logger").Dot("Error").Call(Lit("response encode error"), Qual(PackageSlog, "Any").Call(Lit("error"), Err())),
 			)
 			ig.Id(VarNameFtx).Dot("Status").Call(Qual(PackageFiber, "StatusInternalServerError"))

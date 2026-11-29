@@ -2,7 +2,7 @@
 package tracer
 
 import (
-	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v3"
 	"go.opentelemetry.io/otel/attribute"
 	otelmetric "go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/propagation"
@@ -13,13 +13,13 @@ type config struct {
 	Port                   *int
 	ServerName             *string
 	collectClientIP        bool
-	Next                   func(*fiber.Ctx) bool
+	Next                   func(fiber.Ctx) bool
 	Propagators            propagation.TextMapPropagator
 	MeterProvider          otelmetric.MeterProvider
 	TracerProvider         oteltrace.TracerProvider
-	CustomAttributes       func(*fiber.Ctx) []attribute.KeyValue
-	SpanNameFormatter      func(*fiber.Ctx) string
-	CustomMetricAttributes func(*fiber.Ctx) []attribute.KeyValue
+	CustomAttributes       func(fiber.Ctx) []attribute.KeyValue
+	SpanNameFormatter      func(fiber.Ctx) string
+	CustomMetricAttributes func(fiber.Ctx) []attribute.KeyValue
 }
 
 type Option interface {
@@ -32,7 +32,7 @@ func (o optionFunc) apply(c *config) {
 	o(c)
 }
 
-func WithNext(f func(ftx *fiber.Ctx) bool) (o Option) {
+func WithNext(f func(ftx fiber.Ctx) bool) (o Option) {
 	return optionFunc(func(cfg *config) {
 		cfg.Next = f
 	})
@@ -56,7 +56,7 @@ func WithMeterProvider(provider otelmetric.MeterProvider) (o Option) {
 	})
 }
 
-func WithSpanNameFormatter(f func(ftx *fiber.Ctx) string) (o Option) {
+func WithSpanNameFormatter(f func(ftx fiber.Ctx) string) (o Option) {
 	return optionFunc(func(cfg *config) {
 		cfg.SpanNameFormatter = f
 	})
@@ -74,13 +74,13 @@ func WithPort(port int) (o Option) {
 	})
 }
 
-func WithCustomAttributes(f func(ftx *fiber.Ctx) []attribute.KeyValue) (o Option) {
+func WithCustomAttributes(f func(ftx fiber.Ctx) []attribute.KeyValue) (o Option) {
 	return optionFunc(func(cfg *config) {
 		cfg.CustomAttributes = f
 	})
 }
 
-func WithCustomMetricAttributes(f func(ftx *fiber.Ctx) []attribute.KeyValue) (o Option) {
+func WithCustomMetricAttributes(f func(ftx fiber.Ctx) []attribute.KeyValue) (o Option) {
 	return optionFunc(func(cfg *config) {
 		cfg.CustomMetricAttributes = f
 	})

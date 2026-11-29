@@ -7,7 +7,7 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v3"
 	"go.opentelemetry.io/contrib"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
@@ -76,13 +76,13 @@ func Middleware(opts ...Option) (h fiber.Handler) {
 	if cfg.SpanNameFormatter == nil {
 		cfg.SpanNameFormatter = defaultSpanNameFormatter
 	}
-	return func(ftx *fiber.Ctx) error {
+	return func(ftx fiber.Ctx) error {
 
 		if cfg.Next != nil && cfg.Next(ftx) {
 			return ftx.Next()
 		}
 		ftx.Locals(tracerKey, tracer)
-		savedCtx := ftx.UserContext()
+		savedCtx := ftx.Context()
 		start := time.Now()
 		requestMetricsAttrs := httpServerMetricAttributesFromRequest(ftx, cfg)
 		httpServerActiveRequests.Add(savedCtx, 1, metric.WithAttributes(requestMetricsAttrs...))
@@ -99,7 +99,7 @@ func Middleware(opts ...Option) (h fiber.Handler) {
 		}
 		spanName := ftx.Path()
 		ctx, span := tracer.Start(ctx, spanName, options...)
-		ftx.SetUserContext(ctx)
+		ftx.SetContext(ctx)
 		reqErr := ftx.Next()
 		if reqErr != nil {
 			span.RecordError(reqErr)
@@ -123,7 +123,7 @@ func Middleware(opts ...Option) (h fiber.Handler) {
 			httpServerResponseSize.Record(savedCtx, responseSize, metric.WithAttributes(responseMetricAttrs...))
 			// SSE body streams after the handler returns; keep span context until the connection ends.
 			if !isSSE {
-				ftx.SetUserContext(savedCtx)
+				ftx.SetContext(savedCtx)
 			}
 		}()
 		span.SetAttributes(responseAttrs...)
@@ -131,7 +131,7 @@ func Middleware(opts ...Option) (h fiber.Handler) {
 		spanStatus, spanMessage := spanStatusFromHTTPStatusCodeAndSpanKind(ftx.Response().StatusCode(), trace.SpanKindServer)
 		span.SetStatus(spanStatus, spanMessage)
 		tracingHeaders := make(propagation.HeaderCarrier)
-		cfg.Propagators.Inject(ftx.UserContext(), tracingHeaders)
+		cfg.Propagators.Inject(ftx.Context(), tracingHeaders)
 		for _, headerKey := range tracingHeaders.Keys() {
 			ftx.Set(headerKey, tracingHeaders.Get(headerKey))
 		}
@@ -142,7 +142,7 @@ func Middleware(opts ...Option) (h fiber.Handler) {
 	}
 }
 
-func defaultSpanNameFormatter(ftx *fiber.Ctx) (s string) {
+func defaultSpanNameFormatter(ftx fiber.Ctx) (s string) {
 
 	return ftx.Route().Path
 }

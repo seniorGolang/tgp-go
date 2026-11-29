@@ -16,14 +16,14 @@ func (r *transportRenderer) sendResponseJSONRPCFunc() (c Code) {
 	jsonPkg := r.getPackageJSON()
 	srvctxPkgPath := r.pkgPath(r.outDir) + "/srvctx"
 	return Func().Id("sendResponse").
-		Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx"), Id("resp").Any()).
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx"), Id("resp").Any()).
 		Params(Err().Error()).
 		BlockFunc(func(bg *Group) {
 			bg.If(List(Id("responses"), Id("ok")).Op(":=").Id("resp").Op(".").Call(Index().Op("*").Id("baseJSONRPC")).Op(";").Id("ok").Op("&&").Len(Id("responses")).Op("==").Lit(0)).Block(
 				Id(VarNameFtx).Dot("Status").Call(Qual(PackageFiber, "StatusNoContent")),
 				Return(Nil()),
 			)
-			bg.Id("clientID").Op(":=").Qual(srvctxPkgPath, "GetClientID").Call(Id(VarNameFtx).Dot("UserContext").Call())
+			bg.Id("clientID").Op(":=").Qual(srvctxPkgPath, "GetClientID").Call(Id(VarNameFtx).Dot("Context").Call())
 			bg.If(List(Id("server"), Id("ok")).Op(":=").Id(VarNameFtx).Dot("Locals").Call(Lit("server")).Assert(Op("*").Id("Server")).Op(";").Id("ok")).BlockFunc(func(sg *Group) {
 				sg.If(List(Id("response"), Id("okResp")).Op(":=").Id("resp").Assert(Op("*").Id("baseJSONRPC")).Op(";").Id("okResp").Op("&&").Id("response").Dot("Error").Op("!=").Nil()).BlockFunc(func(eg *Group) {
 					eg.If(Id("server").Dot("metrics").Op("!=").Nil()).Block(
@@ -50,7 +50,7 @@ func (r *transportRenderer) sendResponseJSONRPCFunc() (c Code) {
 			})
 			bg.Id(VarNameFtx).Dot("Response").Call().Dot("Header").Dot("SetContentType").Call(Id("contentTypeJson"))
 			bg.If(Err().Op("=").Qual(jsonPkg, "NewEncoder").Call(Id(VarNameFtx).Dot("Response").Call().Dot("BodyWriter").Call()).Dot("Encode").Call(Id("resp")).Op(";").Err().Op("!=").Nil()).BlockFunc(func(ig *Group) {
-				ig.If(Id("logger").Op(":=").Qual(srvctxPkgPath, "FromCtx").Types(Op("*").Qual(PackageSlog, "Logger")).Call(Id(VarNameFtx).Dot("UserContext").Call()).Op(";").Id("logger").Op("!=").Nil()).Block(
+				ig.If(Id("logger").Op(":=").Qual(srvctxPkgPath, "FromCtx").Types(Op("*").Qual(PackageSlog, "Logger")).Call(Id(VarNameFtx).Dot("Context").Call()).Op(";").Id("logger").Op("!=").Nil()).Block(
 					Id("logger").Dot("Error").Call(Lit("response marshal error"), Qual(PackageSlog, "Any").Call(Lit("error"), Err())),
 				)
 				ig.Id(VarNameFtx).Dot("Status").Call(Qual(PackageFiber, "StatusInternalServerError"))
@@ -63,7 +63,7 @@ func (r *transportRenderer) sendResponseJSONRPCFunc() (c Code) {
 func (r *transportRenderer) sendJSONRPCResponseFunc() (c Code) {
 
 	return Func().Id("sendJSONRPCResponse").
-		Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx"), Id("requestID").Id("idJSONRPC"), Id("resp").Op("*").Id("baseJSONRPC")).
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx"), Id("requestID").Id("idJSONRPC"), Id("resp").Op("*").Id("baseJSONRPC")).
 		Params(Err().Error()).
 		Block(
 			If(Id("requestID").Op("==").Nil()).Block(
@@ -138,7 +138,7 @@ func (r *transportRenderer) batchHandlerFunc() (c Code) {
 		Params(Qual(PackageFiber, "Handler")).
 		Block(
 			Return(Func().
-				Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx")).
+				Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx")).
 				Params(Id("err").Error()).
 				Block(
 					Return(Id("srv").Dot("serveBatch").Call(Id(VarNameFtx), Id("batchPath"))),
@@ -178,11 +178,11 @@ func (r *transportRenderer) batchFunc() (c Code) {
 	srvctxPkgPath := r.pkgPath(r.outDir) + "/srvctx"
 	return Func().Params(Id("srv").Op("*").Id("Server")).
 		Id("doBatch").
-		Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx"), Id("requests").Op("[]").Id("baseJSONRPC"), Id("methods").Map(String()).Id("methodJsonRPC")).
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx"), Id("requests").Op("[]").Id("baseJSONRPC"), Id("methods").Map(String()).Id("methodJsonRPC")).
 		Params(Id("responses").Op("[]").Op("*").Id("baseJSONRPC")).
 		BlockFunc(func(bg *Group) {
 			bg.Line()
-			bg.Id("userCtx").Op(":=").Id(VarNameFtx).Dot("UserContext").Call()
+			bg.Id("userCtx").Op(":=").Id(VarNameFtx).Dot("Context").Call()
 			bg.Id("batchTimeout").Op(":=").Id(VarNameFtx).Dot("App").Call().Dot("Config").Call().Dot("WriteTimeout")
 			bg.Var().Id("batchCtx").Qual(PackageContext, "Context")
 			bg.Var().Id("cancel").Qual(PackageContext, "CancelFunc")
@@ -289,7 +289,7 @@ func (r *transportRenderer) serveBatchFunc() (c Code) {
 	streamPkg := r.pkgPath(r.outDir) + "/stream"
 	return Func().Params(Id("srv").Op("*").Id("Server")).
 		Id("serveBatch").
-		Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx"), Id("batchPath").String()).
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx"), Id("batchPath").String()).
 		Params(Id("err").Error()).
 		BlockFunc(func(bg *Group) {
 			bg.Line()
@@ -299,7 +299,7 @@ func (r *transportRenderer) serveBatchFunc() (c Code) {
 			bg.Var().Id("single").Bool()
 			bg.Var().Id("requests").Op("[]").Id("baseJSONRPC")
 			bg.Id("methods").Op(":=").Id("srv").Dot("jsonRPCMethodMaps").Index(Id("batchPath"))
-			bg.Id("clientID").Op(":=").Qual(srvctxPkgPath, "GetClientID").Call(Id(VarNameFtx).Dot("UserContext").Call())
+			bg.Id("clientID").Op(":=").Qual(srvctxPkgPath, "GetClientID").Call(Id(VarNameFtx).Dot("Context").Call())
 			bg.Id("methodHTTP").Op(":=").Id(VarNameFtx).Dot("Method").Call()
 			bg.If(Id("methodHTTP").Op("!=").Qual(PackageFiber, "MethodPost")).BlockFunc(func(ig *Group) {
 				ig.Id(VarNameFtx).Dot("Response").Call().Dot("SetStatusCode").Call(Qual(PackageFiber, "StatusMethodNotAllowed"))
@@ -335,7 +335,7 @@ func (r *transportRenderer) serveBatchFunc() (c Code) {
 						Id("srv").Dot("metrics").Dot("EntryRequestsTotal").Dot("WithLabelValues").Call(Lit("json-rpc"), Lit("ok"), Id("clientID")).Dot("Inc").Call(),
 					),
 				).Call()
-				ig.Return(Id("sendJSONRPCResponse").Call(Id(VarNameFtx), Id("requests").Op("[").Lit(0).Op("]").Dot("ID"), Id("srv").Dot("doSingleBatch").Call(Id(VarNameFtx).Dot("UserContext").Call(), Id("requests").Op("[").Lit(0).Op("]"), Id("methods"))))
+				ig.Return(Id("sendJSONRPCResponse").Call(Id(VarNameFtx), Id("requests").Op("[").Lit(0).Op("]").Dot("ID"), Id("srv").Dot("doSingleBatch").Call(Id(VarNameFtx).Dot("Context").Call(), Id("requests").Op("[").Lit(0).Op("]"), Id("methods"))))
 			})
 			bg.Defer().Func().Params().Block(
 				If(Id("srv").Dot("metrics").Op("!=").Nil()).Block(

@@ -43,7 +43,7 @@ func TestCmdTemplate_LifecycleUsesNotifyContext(t *testing.T) {
 		`ctx, stop := signal.NotifyContext(log.Logger.WithContext(context.Background()), syscall.SIGINT, syscall.SIGTERM)`,
 		`defer stop()`,
 		`if shutdownErr := srv.ShutdownWithTimeout(cfg.ShutdownTimeout); shutdownErr != nil`,
-		`if listenErr := srv.Fiber().Listen(cfg.Bind); listenErr != nil`,
+		`if listenErr := srv.Listen(cfg.Bind); listenErr != nil`,
 		`errs.PanicOnError(ctx, listenErr, "server listen error")`,
 		`<-ctx.Done()`,
 		"\tstop()",

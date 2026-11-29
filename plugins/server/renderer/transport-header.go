@@ -50,7 +50,7 @@ func (r *transportRenderer) renderHeaderHandler(srcFile *GoFile) {
 
 	srcFile.Line().Func().Params(Id("srv").Op("*").Id("Server")).
 		Id("headersHandler").
-		Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx")).
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx")).
 		Params(Error()).
 		BlockFunc(func(bg *Group) {
 			bg.Line()
@@ -61,7 +61,7 @@ func (r *transportRenderer) renderHeaderHandler(srcFile *GoFile) {
 			bg.Line()
 			bg.Id("req").Op(":=").Id(VarNameFtx).Dot("Request").Call()
 			bg.Id("resp").Op(":=").Id(VarNameFtx).Dot("Response").Call()
-			bg.Id("ctx").Op(":=").Id(VarNameFtx).Dot("UserContext").Call()
+			bg.Id("ctx").Op(":=").Id(VarNameFtx).Dot("Context").Call()
 			bg.Id("logger").Op(":=").Qual(r.pkgPath(r.outDir)+"/srvctx", "FromCtx").Types(Op("*").Qual(PackageSlog, "Logger")).Call(Id("ctx"))
 			bg.Line()
 			bg.Var().Id("logAttrs").Index().Qual(PackageSlog, "Attr")
@@ -91,7 +91,7 @@ func (r *transportRenderer) renderHeaderHandler(srcFile *GoFile) {
 				),
 			)
 			bg.If(Id("updatedCtx").Op("!=").Id("ctx")).Block(
-				Id(VarNameFtx).Dot("SetUserContext").Call(Id("updatedCtx")),
+				Id(VarNameFtx).Dot("SetContext").Call(Id("updatedCtx")),
 			)
 			bg.Return(Id(VarNameFtx).Dot("Next").Call())
 		})

@@ -32,6 +32,17 @@ func (r *transportRenderer) fiberFunc() (c Code) {
 		)
 }
 
+func (r *transportRenderer) listenFunc() (c Code) {
+
+	return Func().Params(Id("srv").Op("*").Id("Server")).
+		Id("Listen").
+		Params(Id("address").String()).
+		Params(Id("err").Error()).
+		Block(
+			Return(Id("srv").Dot("srvHTTP").Dot("Listen").Call(Id("address"), Qual(PackageFiber, "ListenConfig").Values(Dict{Id("DisableStartupMessage"): True()}))),
+		)
+}
+
 func (r *transportRenderer) withLogFunc() (c Code) {
 
 	return Func().Params(Id("srv").Op("*").Id("Server")).
@@ -146,7 +157,6 @@ func (r *transportRenderer) serverNewFunc() (c Code) {
 				dict[Id("config")] = Qual(PackageFiber, "Config").Values(Dict{
 					Id("Immutable"):                    True(),
 					Id("StreamRequestBody"):            True(),
-					Id("DisableStartupMessage"):        True(),
 					Id("DisablePreParseMultipartForm"): True(),
 					Id("BodyLimit"):                    Id("defaultBodyLimit"),
 					Id("Concurrency"):                  Id("defaultConcurrency"),
@@ -165,7 +175,7 @@ func (r *transportRenderer) serverNewFunc() (c Code) {
 			)
 			bg.Line()
 			bg.Id("srv").Dot("srvHTTP").Op("=").Qual(PackageFiber, "New").Call(Id("srv").Dot("config"))
-			bg.Id("srv").Dot("srvHTTP").Dot("Use").Call(Func().Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx")).Params(Error()).Block(
+			bg.Id("srv").Dot("srvHTTP").Dot("Use").Call(Func().Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx")).Params(Error()).Block(
 				Id(VarNameFtx).Dot("Locals").Call(Lit("server"), Id("srv")),
 				Return(Id("recoverHandler").Call(Id(VarNameFtx))),
 			))
@@ -231,7 +241,6 @@ func (r *transportRenderer) serveHealthFunc() (c Code) {
 				Id("hs").Dot("responseBody").Op("=").Op("[]").Byte().Call(Lit(`"ok"`)),
 			)
 			bg.Id("hs").Dot("srv").Op("=").Qual(PackageFiber, "New").Call(Qual(PackageFiber, "Config").Values(Dict{
-				Id("DisableStartupMessage"):        True(),
 				Id("DisablePreParseMultipartForm"): True(),
 				Id("IdleTimeout"):                  Id("defaultIdleTimeout"),
 				Id("ReadTimeout"):                  Id("defaultReadTimeout"),
@@ -239,8 +248,9 @@ func (r *transportRenderer) serveHealthFunc() (c Code) {
 			}))
 			bg.Id("hs").Dot("srv").Dot("Get").Call(Id("path"), Id("hs").Dot("handle"))
 			bg.Go().Func().Params().Block(
-				Err().Op("=").Id("hs").Dot("srv").Dot("Listen").Call(Id("address")),
-				Id("ExitOnError").Call(Id("log"), Err(), Lit("serve health on ").Op("+").Id("address")),
+				If(Id("listenErr").Op(":=").Id("hs").Dot("srv").Dot("Listen").Call(Id("address"), Qual(PackageFiber, "ListenConfig").Values(Dict{Id("DisableStartupMessage"): True()})).Op(";").Id("listenErr").Op("!=").Nil()).Block(
+					Id("ExitOnError").Call(Id("log"), Id("listenErr"), Lit("serve health on ").Op("+").Id("address")),
+				),
 			).Call()
 			bg.Return()
 		})
@@ -326,12 +336,12 @@ func (r *transportRenderer) sendResponseFunc() (c Code) {
 
 	jsonPkg := r.getPackageJSON()
 	return Func().Id("sendResponse").
-		Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx"), Id("resp").Any()).
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx"), Id("resp").Any()).
 		Params(Err().Error()).
 		BlockFunc(func(bg *Group) {
 			bg.Id(VarNameFtx).Dot("Response").Call().Dot("Header").Dot("SetContentType").Call(Lit("application/json"))
 			bg.If(Err().Op("=").Qual(jsonPkg, "NewEncoder").Call(Id(VarNameFtx).Dot("Response").Call().Dot("BodyWriter").Call()).Dot("Encode").Call(Id("resp")).Op(";").Err().Op("!=").Nil()).BlockFunc(func(ig *Group) {
-				ig.If(Id("logger").Op(":=").Qual(r.pkgPath(r.outDir)+"/srvctx", "FromCtx").Types(Op("*").Qual(PackageSlog, "Logger")).Call(Id(VarNameFtx).Dot("UserContext").Call()).Op(";").Id("logger").Op("!=").Nil()).Block(
+				ig.If(Id("logger").Op(":=").Qual(r.pkgPath(r.outDir)+"/srvctx", "FromCtx").Types(Op("*").Qual(PackageSlog, "Logger")).Call(Id(VarNameFtx).Dot("Context").Call()).Op(";").Id("logger").Op("!=").Nil()).Block(
 					Id("logger").Dot("Error").Call(Lit("response marshal error"), Qual(PackageSlog, "Any").Call(Lit("error"), Err())),
 				)
 				ig.Id(VarNameFtx).Dot("Status").Call(Qual(PackageFiber, "StatusInternalServerError"))
@@ -345,10 +355,10 @@ func (r *transportRenderer) sendHTTPErrorFunc() (c Code) {
 
 	srvctxPkgPath := r.pkgPath(r.outDir) + "/srvctx"
 	return Func().Id("sendHTTPError").
-		Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx"), Id("statusCode").Int(), Id("message").String()).
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx"), Id("statusCode").Int(), Id("message").String()).
 		Params(Err().Error()).
 		BlockFunc(func(bg *Group) {
-			bg.Id("clientID").Op(":=").Qual(srvctxPkgPath, "GetClientID").Call(Id(VarNameFtx).Dot("UserContext").Call())
+			bg.Id("clientID").Op(":=").Qual(srvctxPkgPath, "GetClientID").Call(Id(VarNameFtx).Dot("Context").Call())
 			bg.If(List(Id("server"), Id("ok")).Op(":=").Id(VarNameFtx).Dot("Locals").Call(Lit("server")).Assert(Op("*").Id("Server")).Op(";").Id("ok").Op("&&").Id("server").Dot("metrics").Op("!=").Nil()).Block(
 				Id("server").Dot("metrics").Dot("ErrorResponsesTotal").Dot("WithLabelValues").Call(
 					Lit("json-rpc"),

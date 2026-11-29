@@ -45,10 +45,11 @@ func TestRenderTransport_BearerWiring(t *testing.T) {
 		"*authenticator",
 		"authChallenge",
 		"authMetadata",
-		"func (srv *Server) bearerMiddleware(ftx *fiber.Ctx) (err error)",
+		"func (srv *Server) bearerMiddleware(ftx fiber.Ctx) (err error)",
 		"srv.srvHTTP.Use(srv.bearerMiddleware)",
 		"denyBearer",
 		"auth denied",
+		"clipString(subject, maxLogFieldLength)",
 		"resourceMetadata",
 		"WWW-Authenticate",
 		"StatusForbidden",
@@ -759,4 +760,278 @@ func mustReadFile(t *testing.T, path string) (content string) {
 		t.Fatal(err)
 	}
 	return string(data)
+}
+
+func TestBearerPackage_CacheBounds(t *testing.T) {
+
+	root, dir, _, priv := renderBearerPackage(t, "http:bearer:JWT|jwks=/jwks/:sub/.well-known/keys")
+	writeBearerGoMod(t, root)
+	testSrc := bearerCacheTestSource(priv)
+	if err := os.WriteFile(filepath.Join(dir, "bearer", "cache_test.go"), []byte(testSrc), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	runBearerGoTest(t, root)
+}
+
+func bearerCacheTestSource(priv ed25519.PrivateKey) (source string) {
+
+	return `package bearer
+
+import (
+	"context"
+	"crypto/ed25519"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+)
+
+const (
+	cacheAudience = "resource-1"
+	cacheSubject  = "caller-1"
+	cacheKid      = "key-1"
+	otherKid      = "key-2"
+)
+
+type authServer struct {
+	*httptest.Server
+
+	mu      sync.Mutex
+	fetches int
+	failing bool
+	blocked bool
+	entered chan struct{}
+	gate    chan struct{}
+}
+
+func newAuthServer(priv ed25519.PrivateKey) (server *authServer) {
+
+	server = &authServer{
+		entered: make(chan struct{}, 1),
+		gate:    make(chan struct{}),
+	}
+	public := priv.Public().(ed25519.PublicKey)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/jwks/", func(w http.ResponseWriter, _ *http.Request) {
+		server.mu.Lock()
+		server.fetches++
+		failing := server.failing
+		blocked := server.blocked
+		server.mu.Unlock()
+		if failing {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		if blocked {
+			server.entered <- struct{}{}
+			<-server.gate
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"keys": []map[string]any{{
+				"kty": "OKP",
+				"crv": "Ed25519",
+				"kid": cacheKid,
+				"x":   base64.RawURLEncoding.EncodeToString(public),
+			}},
+		})
+	})
+	server.Server = httptest.NewServer(mux)
+	return
+}
+
+func (server *authServer) count() (fetches int) {
+
+	server.mu.Lock()
+	fetches = server.fetches
+	server.mu.Unlock()
+	return
+}
+
+func (server *authServer) setFailing(failing bool) {
+
+	server.mu.Lock()
+	server.failing = failing
+	server.mu.Unlock()
+}
+
+func (server *authServer) setBlocked(blocked bool) {
+
+	server.mu.Lock()
+	server.blocked = blocked
+	server.mu.Unlock()
+}
+
+func cacheKey(t *testing.T) (priv ed25519.PrivateKey) {
+
+	t.Helper()
+	raw, err := base64.RawURLEncoding.DecodeString("` + base64.RawURLEncoding.EncodeToString(priv) + `")
+	if err != nil {
+		t.Fatal(err)
+	}
+	priv = ed25519.PrivateKey(raw)
+	return
+}
+
+func cacheToken(priv ed25519.PrivateKey, subject, kid string) (raw string) {
+
+	claims := jwt.MapClaims{
+		"sub": subject,
+		"aud": cacheAudience,
+		"exp": time.Now().Add(time.Hour).Unix(),
+		"iat": time.Now().Unix(),
+	}
+	token := jwt.NewWithClaims(jwt.SigningMethodEdDSA, claims)
+	token.Header["kid"] = kid
+	var err error
+	if raw, err = token.SignedString(priv); err != nil {
+		panic(err)
+	}
+	return
+}
+
+func cacheVerifier(url string) (verifier *Verifier) {
+
+	verifier = NewVerifier(Config{
+		AuthorizationServer: url,
+		Audience:            cacheAudience,
+	})
+	return
+}
+
+func cacheKnobs(t *testing.T, ttl time.Duration, size int) {
+
+	t.Helper()
+	oldTTL, oldSize := jwksPositiveTTL, jwksCacheSize
+	jwksPositiveTTL, jwksCacheSize = ttl, size
+	t.Cleanup(func() {
+		jwksPositiveTTL, jwksCacheSize = oldTTL, oldSize
+	})
+}
+
+func TestFetchErrorKeepsPositive(t *testing.T) {
+
+	priv := cacheKey(t)
+	server := newAuthServer(priv)
+	defer server.Close()
+	verifier := cacheVerifier(server.URL)
+	good := cacheToken(priv, cacheSubject, cacheKid)
+	if _, _, err := verifier.Verify(context.Background(), good); err != nil {
+		t.Fatal(err)
+	}
+	server.setFailing(true)
+	bad := cacheToken(priv, cacheSubject, otherKid)
+	if _, _, err := verifier.Verify(context.Background(), bad); err == nil {
+		t.Fatal("expected fetch failure")
+	}
+	if _, _, err := verifier.Verify(context.Background(), good); err != nil {
+		t.Fatalf("positive entry must survive fetch failure: %v", err)
+	}
+	if fetches := server.count(); fetches != 2 {
+		t.Fatalf("kept entry must not refetch, got %d fetches", fetches)
+	}
+}
+
+func TestCooldownLimitsRefetch(t *testing.T) {
+
+	priv := cacheKey(t)
+	server := newAuthServer(priv)
+	defer server.Close()
+	verifier := cacheVerifier(server.URL)
+	bad := cacheToken(priv, cacheSubject, otherKid)
+	if _, _, err := verifier.Verify(context.Background(), bad); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("expected key not found, got %v", err)
+	}
+	fetches := server.count()
+	for i := 0; i < 10; i++ {
+		if _, _, err := verifier.Verify(context.Background(), bad); err == nil || !strings.Contains(err.Error(), "not found") {
+			t.Fatalf("expected key not found, got %v", err)
+		}
+	}
+	if got := server.count(); got != fetches {
+		t.Fatalf("cooldown must suppress refetches: %d extra", got-fetches)
+	}
+}
+
+func TestLRUEvictsOldest(t *testing.T) {
+
+	priv := cacheKey(t)
+	server := newAuthServer(priv)
+	defer server.Close()
+	cacheKnobs(t, 10*time.Minute, 3)
+	verifier := cacheVerifier(server.URL)
+	for _, subject := range []string{"s1", "s2", "s3", "s4"} {
+		token := cacheToken(priv, subject, cacheKid)
+		if _, _, err := verifier.Verify(context.Background(), token); err != nil {
+			t.Fatal(err)
+		}
+	}
+	token := cacheToken(priv, "s1", cacheKid)
+	if _, _, err := verifier.Verify(context.Background(), token); err != nil {
+		t.Fatal(err)
+	}
+	if fetches := server.count(); fetches != 5 {
+		t.Fatalf("evicted subject must refetch once, got %d fetches", fetches)
+	}
+}
+
+func TestTTLRefreshes(t *testing.T) {
+
+	priv := cacheKey(t)
+	server := newAuthServer(priv)
+	defer server.Close()
+	cacheKnobs(t, time.Millisecond, 1024)
+	verifier := cacheVerifier(server.URL)
+	token := cacheToken(priv, cacheSubject, cacheKid)
+	if _, _, err := verifier.Verify(context.Background(), token); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	if _, _, err := verifier.Verify(context.Background(), token); err != nil {
+		t.Fatal(err)
+	}
+	if fetches := server.count(); fetches != 2 {
+		t.Fatalf("expired entry must refresh, got %d fetches", fetches)
+	}
+}
+
+func TestStaleServesDuringRefresh(t *testing.T) {
+
+	priv := cacheKey(t)
+	server := newAuthServer(priv)
+	defer server.Close()
+	cacheKnobs(t, time.Millisecond, 1024)
+	verifier := cacheVerifier(server.URL)
+	token := cacheToken(priv, cacheSubject, cacheKid)
+	if _, _, err := verifier.Verify(context.Background(), token); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	server.setBlocked(true)
+	refreshed := make(chan error, 1)
+	go func() {
+		_, _, err := verifier.Verify(context.Background(), token)
+		refreshed <- err
+	}()
+	<-server.entered
+	if _, _, err := verifier.Verify(context.Background(), token); err != nil {
+		t.Fatalf("stale entry must serve while refresh is in flight: %v", err)
+	}
+	select {
+	case <-server.gate:
+		t.Fatal("stale lookup must not wait for the refresh")
+	default:
+	}
+	close(server.gate)
+	if err := <-refreshed; err != nil {
+		t.Fatal(err)
+	}
+}
+`
 }

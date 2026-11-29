@@ -168,3 +168,77 @@ func TestRenderClientTypes_SkipsOpaqueProjectErrorStruct(t *testing.T) {
 		t.Fatalf("error.go must not be generated when only method.Errors references it, err=%v", err)
 	}
 }
+
+func TestRenderClientTypes_ExternalSliceElement(t *testing.T) {
+
+	const (
+		modulePath = "example.com/svc"
+		dtoPkg     = modulePath + "/contracts/dto"
+		uuidID     = "github.com/google/uuid:UUID"
+		ifaceID    = dtoPkg + ":GrantReader"
+		indexID    = dtoPkg + ":GrantIndex"
+	)
+
+	project := &model.Project{
+		ModulePath: modulePath,
+		Types: map[string]*model.Type{
+			uuidID: {
+				Kind:          model.TypeKindArray,
+				TypeName:      "UUID",
+				ImportPkgPath: "github.com/google/uuid",
+				PkgName:       "uuid",
+			},
+			ifaceID: {
+				Kind:          model.TypeKindInterface,
+				TypeName:      "GrantReader",
+				ImportPkgPath: dtoPkg,
+				PkgName:       "dto",
+				InterfaceMethods: []*model.Function{
+					{
+						Name: "GetGrantsByOwners",
+						Args: []*model.Variable{
+							{Name: "ctx", TypeID: "context:Context"},
+							{Name: "ownerIDs", TypeID: uuidID, IsSlice: true},
+						},
+						Results: []*model.Variable{
+							{Name: "err", TypeID: "error"},
+						},
+					},
+				},
+			},
+			indexID: {
+				Kind:          model.TypeKindStruct,
+				TypeName:      "GrantIndex",
+				ImportPkgPath: dtoPkg,
+				PkgName:       "dto",
+				StructFields: []*model.StructField{
+					{
+						Name:     "ByOwner",
+						MapKey:   &model.TypeRef{TypeID: "string"},
+						MapValue: &model.TypeRef{TypeID: uuidID, IsSlice: true},
+						Tags:     map[string][]string{"json": {"byOwner"}},
+					},
+				},
+			},
+		},
+	}
+
+	dir := filepath.Join(t.TempDir(), "client")
+	renderer := NewClientRenderer(project, dir, modulePath, "client")
+	if err := renderer.RenderClientTypes(map[string]bool{ifaceID: true, indexID: true}); err != nil {
+		t.Fatalf("RenderClientTypes: %v", err)
+	}
+
+	ifaceSource := strings.Join(strings.Fields(mustRead(t, filepath.Join(dir, "dto", "grantreader.go"))), " ")
+	if !strings.Contains(ifaceSource, "ownerIDs []uuid.UUID") {
+		t.Fatalf("interface method must keep slice of external type:\n%s", ifaceSource)
+	}
+	if strings.Contains(ifaceSource, "ownerIDs uuid.UUID") {
+		t.Fatalf("slice must not collapse to element type:\n%s", ifaceSource)
+	}
+
+	indexSource := strings.Join(strings.Fields(mustRead(t, filepath.Join(dir, "dto", "grantindex.go"))), " ")
+	if !strings.Contains(indexSource, "ByOwner map[string][]uuid.UUID") {
+		t.Fatalf("struct field must keep slice of external type in map value:\n%s", indexSource)
+	}
+}

@@ -138,11 +138,11 @@ func (r *contractRenderer) httpServeMethodFunc(srcFile *GoFile, typeGen *types.G
 	srvctxPkgPath := r.pkgPath(r.outDir) + "/srvctx"
 	return Func().Params(Id("http").Op("*").Id("http" + r.contract.Name)).
 		Id("serve" + method.Name).
-		Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx")).
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx")).
 		Params(Err().Error()).
 		BlockFunc(func(bg *Group) {
 			bg.Line()
-			bg.Id("clientID").Op(":=").Qual(srvctxPkgPath, "GetClientID").Call(Id(VarNameFtx).Dot("UserContext").Call())
+			bg.Id("clientID").Op(":=").Qual(srvctxPkgPath, "GetClientID").Call(Id(VarNameFtx).Dot("Context").Call())
 			bg.If(List(Id("server"), Id("ok")).Op(":=").Id(VarNameFtx).Dot("Locals").Call(Lit("server")).Assert(Op("*").Id("Server")).Op(";").Id("ok").Op("&&").Id("server").Dot("metrics").Op("!=").Nil()).BlockFunc(func(mg *Group) {
 				mg.Defer().Func().Params().Block(
 					If(Err().Op("==").Nil()).Block(
@@ -215,7 +215,7 @@ func (r *contractRenderer) httpServeMethodFunc(srcFile *GoFile, typeGen *types.G
 			} else {
 				responseStreamResult := r.methodResponseBodyStreamResult(method)
 				bg.Var().Id("response").Id(responseStructName(r.contract.Name, method.Name))
-				bg.List(Id("response"), Err()).Op("=").Id("http").Dot(toLowerCamel(method.Name)).Call(Id(VarNameFtx).Dot("UserContext").Call(), Id("request"))
+				bg.List(Id("response"), Err()).Op("=").Id("http").Dot(toLowerCamel(method.Name)).Call(Id(VarNameFtx).Dot("Context").Call(), Id("request"))
 				if r.methodResponseMultipart(method) {
 					bg.Add(r.httpServeMultipartResponseDefers(method))
 					bg.Line()
@@ -233,7 +233,7 @@ func (r *contractRenderer) httpServeMethodFunc(srcFile *GoFile, typeGen *types.G
 					ex.Add(r.httpRetHeaders(method))
 					bf.Var().Id("iResponse").Any().Op("=").Id("response")
 					bf.If(List(Id("redirect"), Id("ok")).Op(":=").Id("iResponse").Op(".").Call(Id("withRedirect")).Op(";").Id("ok")).Block(
-						Return().Id(VarNameFtx).Dot("Redirect").Call(Id("redirect").Dot("RedirectTo").Call()),
+						Return().Id(VarNameFtx).Dot("Redirect").Call().Dot("To").Call(Id("redirect").Dot("RedirectTo").Call()),
 					)
 					if len(ex) > 0 {
 						bf.Add(&ex)

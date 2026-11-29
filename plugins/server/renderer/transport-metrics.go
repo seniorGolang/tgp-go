@@ -227,7 +227,7 @@ func (r *transportRenderer) serveMetricsFunc() (c Code) {
 			Id("regs").Op("...").Op("*").Qual(PackagePrometheus, "Registry"),
 		).
 		BlockFunc(func(g *Group) {
-			g.Id("srv").Dot("srvMetrics").Op("=").Qual(PackageFiber, "New").Call(Qual(PackageFiber, "Config").Values(Dict{Id("DisableStartupMessage"): True()}))
+			g.Id("srv").Dot("srvMetrics").Op("=").Qual(PackageFiber, "New").Call()
 			g.Id("gatherers").Op(":=").Index().Qual(PackagePrometheus, "Gatherer").Values(Qual(PackagePrometheus, "DefaultGatherer"))
 			g.For(List(Id("_"), Id("r")).Op(":=").Range().Id("regs")).Block(
 				If(Id("r").Op("!=").Nil()).Block(
@@ -240,7 +240,7 @@ func (r *transportRenderer) serveMetricsFunc() (c Code) {
 			)
 			g.Id("srv").Dot("srvMetrics").Dot("All").Call(Id("path"), Qual(PackageFiberAdaptor, "HTTPHandler").Call(Id("handler")))
 			g.Go().Func().Params().Block(
-				Err().Op(":=").Id("srv").Dot("srvMetrics").Dot("Listen").Call(Id("address")),
+				Err().Op(":=").Id("srv").Dot("srvMetrics").Dot("Listen").Call(Id("address"), Qual(PackageFiber, "ListenConfig").Values(Dict{Id("DisableStartupMessage"): True()})),
 				Id("ExitOnError").Call(Id("log"), Err(), Lit("serve metrics on ").Op("+").Id("address")),
 			).Call()
 		})

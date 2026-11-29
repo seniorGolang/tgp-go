@@ -166,15 +166,16 @@ func TestRenderSSE_MixedResultsFinalMarshal(t *testing.T) {
 	source := string(content)
 	for _, fragment := range []string{
 		"var release func()",
+		"var writerSet bool",
 		"http.srv.acquireSSE()",
-		"var once sync.Once",
-		"once.Do(http.srv.releaseSSE)",
+		"if err != nil || !writerSet {",
+		"writerSet = true",
 		"defer release()",
-		"parentCtx := ftx.UserContext()",
+		"parentCtx := ftx.Context()",
 		"var writeErr error",
 		"streamCtx, cancel := context.WithCancel(parentCtx)",
 		"defer cancel()",
-		"conn := ftx.Context().Conn()",
+		"conn := ftx.RequestCtx().Conn()",
 		"conn.SetWriteDeadline(time.Now().Add(http.srv.streamWriteTimeout))",
 		"stream.OpenSSE(writer, beforeWrite)",
 		"stream.PumpSSEServerStreamTyped[string]",
@@ -190,8 +191,11 @@ func TestRenderSSE_MixedResultsFinalMarshal(t *testing.T) {
 			t.Fatalf("missing %q in:\n%s", fragment, source)
 		}
 	}
-	if strings.Contains(source, "held = false") || strings.Contains(source, "held := false") {
-		t.Fatal("SSE must use once-release instead of held handoff")
+	if strings.Contains(source, "once.Do") {
+		t.Fatal("SSE must hand the slot to the writer instead of releasing at handler exit")
+	}
+	if strings.Count(source, "defer release()") != 1 {
+		t.Fatal("SSE must release the slot exactly once, inside the writer")
 	}
 	if strings.Contains(source, "ticks, response.Count, err = http.svc.Subscribe") {
 		t.Fatal("BodyStreamWriter must not assign named handler err")
@@ -204,10 +208,14 @@ func TestRenderSSE_MixedResultsFinalMarshal(t *testing.T) {
 	if idxAcquire < 0 || idxBody < 0 || idxAcquire > idxBody {
 		t.Fatal("acquireSSE must run before body parse")
 	}
-	idxOnce := strings.Index(source, "once.Do(http.srv.releaseSSE)")
+	idxHandoff := strings.Index(source, "writerSet = true")
 	idxWriter := strings.Index(source, "SetBodyStreamWriter")
-	if idxOnce < 0 || idxWriter < 0 || idxOnce > idxWriter {
-		t.Fatal("once release must be prepared before SetBodyStreamWriter")
+	if idxHandoff < 0 || idxWriter < 0 || idxHandoff < idxWriter {
+		t.Fatal("slot handoff must complete after SetBodyStreamWriter registration")
+	}
+	idxDefer := strings.Index(source, "if err != nil || !writerSet")
+	if idxDefer < 0 || idxDefer > idxBody {
+		t.Fatal("conditional release must be deferred before body parse to cover error branches")
 	}
 	if idxConn := strings.Index(source, "conn.SetWriteDeadline(time.Now().Add(http.srv.streamWriteTimeout))"); idxConn < 0 {
 		t.Fatal("missing SetWriteDeadline")
@@ -221,8 +229,8 @@ func TestRenderSSE_MixedResultsFinalMarshal(t *testing.T) {
 	} else if idxCancel < idxRelease {
 		t.Fatal("defer cancel must follow release defer so cancel runs first on exit")
 	}
-	if strings.Contains(source, "streamCtx := ftx.UserContext()") {
-		t.Fatal("SSE must not use UserContext as stream lifetime without WithCancel")
+	if strings.Contains(source, "streamCtx := ftx.Context()") {
+		t.Fatal("SSE must not use request context as stream lifetime without WithCancel")
 	}
 	if strings.Contains(source, "ticks, err = http.svc.Subscribe") {
 		t.Fatal("SSE must not drop non-chan results")
@@ -280,7 +288,7 @@ func TestRenderSSE_CancelsStreamContextInsideWriter(t *testing.T) {
 	}
 	source := string(content)
 	for _, fragment := range []string{
-		"parentCtx := ftx.UserContext()",
+		"parentCtx := ftx.Context()",
 		"SetBodyStreamWriter(func(writer *bufio.Writer)",
 		"var writeErr error",
 		"streamCtx, cancel := context.WithCancel(parentCtx)",
@@ -336,7 +344,7 @@ func TestRenderHTTP_WSAcquireBeforeUpgrade(t *testing.T) {
 		"http.srv.acquireWS()",
 		"http.srv.releaseWS()",
 		`fiber.NewError(fiber.StatusServiceUnavailable, "too many WS connections")`,
-		`ftx.Locals("wsCtx", ftx.UserContext())`,
+		`ftx.Locals("wsCtx", ftx.Context())`,
 		"ftx.Next()",
 	} {
 		if !strings.Contains(source, fragment) {

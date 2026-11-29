@@ -15,7 +15,6 @@ import (
 func (r *contractRenderer) RenderHTTP() (err error) {
 
 	srcFile := NewSrcFile(filepath.Base(r.outDir))
-	srcFile.ImportName(PackageCors, "cors")
 	srcFile.ImportName(PackageFiber, "fiber")
 	srcFile.ImportName(r.contract.PkgPath, filepath.Base(r.contract.PkgPath))
 
@@ -108,7 +107,7 @@ func (r *contractRenderer) renderHTTPSetRoutes(srcFile *GoFile) {
 					if handlerValue := model.GetAnnotationValue(r.project, r.contract, method, nil, TagHandler, ""); handlerValue != "" && strings.Contains(handlerValue, ":") {
 						handlerQual := r.methodHandlerQual(srcFile, method)
 						bg.Id("route").Dot(toCamel(r.methodHTTPMethod(method))).
-							Call(Lit(r.methodHTTPPath(method)), Func().Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx")).Params(Err().Error()).Block(
+							Call(Lit(r.methodHTTPPath(method)), Func().Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx")).Params(Err().Error()).Block(
 								Return(handlerQual.Call(Id(VarNameFtx), Id("http").Dot("base"))),
 							))
 						continue
@@ -119,7 +118,7 @@ func (r *contractRenderer) renderHTTPSetRoutes(srcFile *GoFile) {
 			}
 			if model.ContractHasWS(r.project, r.contract) {
 				wsPath := model.ContractWSPath(r.project, r.contract)
-				bg.Id("route").Dot("Use").Call(Lit(wsPath), Func().Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx")).Params(Err().Error()).Block(
+				bg.Id("route").Dot("Use").Call(Lit(wsPath), Func().Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx")).Params(Err().Error()).Block(
 					If(Op("!").Qual(PackageFiberWebsocket, "IsWebSocketUpgrade").Call(Id(VarNameFtx))).Block(
 						Return(Qual(PackageFiber, "ErrUpgradeRequired")),
 					),
@@ -128,7 +127,7 @@ func (r *contractRenderer) renderHTTPSetRoutes(srcFile *GoFile) {
 							Return(Qual(PackageFiber, "NewError").Call(Qual(PackageFiber, "StatusServiceUnavailable"), Lit("too many WS connections"))),
 						),
 					),
-					Id(VarNameFtx).Dot("Locals").Call(Lit("wsCtx"), Id(VarNameFtx).Dot("UserContext").Call()),
+					Id(VarNameFtx).Dot("Locals").Call(Lit("wsCtx"), Id(VarNameFtx).Dot("Context").Call()),
 					If(Err().Op("=").Id(VarNameFtx).Dot("Next").Call().Op(";").Err().Op("!=").Nil()).Block(
 						If(Id("http").Dot("srv").Op("!=").Nil()).Block(
 							Id("http").Dot("srv").Dot("releaseWS").Call(),

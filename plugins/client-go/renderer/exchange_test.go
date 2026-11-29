@@ -349,3 +349,84 @@ func TestRenderHTTP_MultipartResponseBuffersIndependentParts(t *testing.T) {
 		t.Fatalf("multipart response must not expose competing lazy readers:\n%s", source)
 	}
 }
+
+func TestRenderExchange_ExternalSliceElement(t *testing.T) {
+
+	const (
+		modulePath = "example"
+		uuidID     = "github.com/google/uuid:UUID"
+		grantID    = modulePath + "/contracts:Grant"
+	)
+
+	project := &model.Project{
+		ModulePath: modulePath,
+		Types: map[string]*model.Type{
+			uuidID: {
+				Kind:          model.TypeKindArray,
+				TypeName:      "UUID",
+				ImportPkgPath: "github.com/google/uuid",
+				PkgName:       "uuid",
+			},
+			grantID: {
+				Kind:          model.TypeKindStruct,
+				TypeName:      "Grant",
+				ImportPkgPath: modulePath + "/contracts",
+				PkgName:       "contracts",
+			},
+		},
+		Contracts: []*model.Contract{
+			{
+				Name:    "Grant",
+				PkgPath: modulePath + "/contracts",
+				ID:      "Grant",
+				Annotations: tags.DocTags{
+					model.TagServerJSONRPC: "",
+				},
+				Methods: []*model.Method{
+					{
+						Name: "GetGrantsByOwners",
+						Args: []*model.Variable{
+							{Name: "ctx", TypeID: "context:Context"},
+							{Name: "ownerIDs", TypeID: uuidID, IsSlice: true},
+							{Name: "ptrIDs", TypeID: uuidID, IsSlice: true, ElementPointers: 1},
+							{Name: "grid", TypeID: uuidID, ArrayLen: 2},
+							{Name: "grants", TypeID: grantID, IsSlice: true},
+							{Name: "moments", TypeID: "time:Time", IsSlice: true},
+							{Name: "index", MapKey: &model.TypeRef{TypeID: "string"}, MapValue: &model.TypeRef{TypeID: uuidID, IsSlice: true}},
+							{Name: "labels", TypeID: "string", IsSlice: true},
+							{Name: "payloads", IsSlice: true},
+						},
+						Results: []*model.Variable{
+							{Name: "err", TypeID: "error"},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	dir := filepath.Join(t.TempDir(), "client")
+	renderer := NewClientRenderer(project, dir, modulePath, "client")
+	if err := renderer.RenderExchange(project.Contracts[0]); err != nil {
+		t.Fatalf("RenderExchange: %v", err)
+	}
+	source := strings.Join(strings.Fields(mustRead(t, filepath.Join(dir, "grant-exchange.go"))), " ")
+
+	for _, fragment := range []string{
+		"OwnerIDs []uuid.UUID",
+		"PtrIDs []*uuid.UUID",
+		"Grid [2]uuid.UUID",
+		"Grants []dto.Grant",
+		"Moments []time.Time",
+		"Index map[string][]uuid.UUID",
+		"Labels []string",
+		"Payloads []any",
+	} {
+		if !strings.Contains(source, fragment) {
+			t.Fatalf("exchange missing %q:\n%s", fragment, source)
+		}
+	}
+	if strings.Contains(source, "OwnerIDs uuid.UUID") {
+		t.Fatalf("slice must not collapse to element type:\n%s", source)
+	}
+}

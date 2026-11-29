@@ -35,7 +35,6 @@ linters:
     - gosec
     - canonicalheader
     - exptostd
-    - goconst
     - gocritic
     - inamedparam
     - intrange
@@ -132,6 +131,11 @@ linters:
 
   exclusions:
     generated: lax
+    paths:
+      - vendor
+      - third_party$
+      - builtin$
+      - examples$
     presets:
       - comments
       - common-false-positives

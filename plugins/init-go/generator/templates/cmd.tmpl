@@ -63,7 +63,7 @@ func main() {
 
 	go func() {
 		log.Info().Str("bind", cfg.Bind).Msg("listen on")
-		if listenErr := srv.Fiber().Listen(cfg.Bind); listenErr != nil {
+		if listenErr := srv.Listen(cfg.Bind); listenErr != nil {
 			errs.PanicOnError(ctx, listenErr, "server listen error")
 		}
 	}()

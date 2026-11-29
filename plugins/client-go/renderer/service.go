@@ -25,7 +25,6 @@ func (r *ClientRenderer) RenderServiceClient(contract *model.Contract) (err erro
 	if model.IsAnnotationSet(r.project, contract, nil, nil, model.TagServerJSONRPC) {
 		srcFile.ImportName(PackageContext, "context")
 		srcFile.ImportName(PackageUUID, "uuid")
-		srcFile.ImportName(PackageFiber, "fiber")
 		srcFile.ImportName(r.pkgPath(outDir)+"/jsonrpc", pkgJSONRPC)
 		jsonPkg := r.getPackageJSON(contract)
 		srcFile.ImportName(jsonPkg, keyJSON)

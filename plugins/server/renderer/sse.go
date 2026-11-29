@@ -22,7 +22,6 @@ func (r *contractRenderer) RenderSSE() (err error) {
 	srcFile.ImportName(PackageTime, "time")
 	srcFile.ImportName(PackageErrors, "errors")
 	srcFile.ImportName(PackageFiber, "fiber")
-	srcFile.ImportName(PackageSync, "sync")
 	if model.IsAnnotationSet(r.project, r.contract, nil, nil, TagTrace) {
 		srcFile.ImportName(PackageTrace, "trace")
 	}
@@ -50,19 +49,23 @@ func (r *contractRenderer) sseHandler(srcFile *GoFile, typeGen *types.Generator,
 		}
 	}
 	return Func().Params(Id("http").Op("*").Id("http" + r.contract.Name)).Id("serveSSE" + method.Name).
-		Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx")).Params(Id("err").Error()).
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx")).Params(Id("err").Error()).
 		BlockFunc(func(bg *Group) {
 			if needsServerRef {
 				bg.Var().Id("release").Func().Params()
+				bg.Var().Id("writerSet").Bool()
 				bg.If(Id("http").Dot("srv").Op("!=").Nil()).Block(
 					If(Op("!").Id("http").Dot("srv").Dot("acquireSSE").Call()).Block(
 						Return(Qual(PackageFiber, "NewError").Call(Qual(PackageFiber, "StatusServiceUnavailable"), Lit("too many SSE connections"))),
 					),
-					Var().Id("once").Qual(PackageSync, "Once"),
 					Id("release").Op("=").Func().Params().Block(
-						Id("once").Dot("Do").Call(Id("http").Dot("srv").Dot("releaseSSE")),
+						Id("http").Dot("srv").Dot("releaseSSE").Call(),
 					),
-					Defer().Id("release").Call(),
+					Defer().Func().Params().Block(
+						If(Err().Op("!=").Nil().Op("||").Op("!").Id("writerSet")).Block(
+							Id("release").Call(),
+						),
+					).Call(),
 				)
 			}
 			bg.Var().Id("requestBase").Qual(streamPath, "Message")
@@ -96,9 +99,9 @@ func (r *contractRenderer) sseHandler(srcFile *GoFile, typeGen *types.Generator,
 			bg.Id(VarNameFtx).Dot("Set").Call(Lit("Content-Type"), Lit("text/event-stream"))
 			bg.Id(VarNameFtx).Dot("Set").Call(Lit("Cache-Control"), Lit("no-cache"))
 			bg.Id(VarNameFtx).Dot("Set").Call(Lit("X-Accel-Buffering"), Lit("no"))
-			bg.Id("parentCtx").Op(":=").Id(VarNameFtx).Dot("UserContext").Call()
-			bg.Id("conn").Op(":=").Id(VarNameFtx).Dot("Context").Call().Dot("Conn").Call()
-			bg.Id(VarNameFtx).Dot("Context").Call().Dot("SetBodyStreamWriter").Call(
+			bg.Id("parentCtx").Op(":=").Id(VarNameFtx).Dot("Context").Call()
+			bg.Id("conn").Op(":=").Id(VarNameFtx).Dot("RequestCtx").Call().Dot("Conn").Call()
+			bg.Id(VarNameFtx).Dot("RequestCtx").Call().Dot("SetBodyStreamWriter").Call(
 				Func().Params(Id("writer").Op("*").Qual("bufio", "Writer")).BlockFunc(func(wg *Group) {
 					if needsServerRef {
 						wg.If(Id("release").Op("!=").Nil()).Block(
@@ -199,6 +202,9 @@ func (r *contractRenderer) sseHandler(srcFile *GoFile, typeGen *types.Generator,
 					}
 				}),
 			)
+			if needsServerRef {
+				bg.Id("writerSet").Op("=").Lit(true)
+			}
 			bg.Return(Nil())
 		})
 }

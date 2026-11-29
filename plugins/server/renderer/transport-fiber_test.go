@@ -37,7 +37,7 @@ func TestRenderTransportFiber_RequestLoggerAlwaysIncludesClientID(t *testing.T) 
 	if strings.Count(source, "srv.requestLogger(ctx)") < 3 {
 		t.Fatalf("setLogger must use requestLogger in all branches, got:\n%s", source)
 	}
-	if strings.Contains(source, `SetUserContext(srvctx.WithCtx[*slog.Logger](ctx, srv.log))`) {
+	if strings.Contains(source, `SetContext(srvctx.WithCtx[*slog.Logger](ctx, srv.log))`) {
 		t.Fatalf("setLogger must not put bare srv.log into context, got:\n%s", source)
 	}
 }

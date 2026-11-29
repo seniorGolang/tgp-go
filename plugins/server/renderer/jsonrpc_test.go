@@ -137,7 +137,7 @@ func TestRenderTransportJsonRPC_SnapshotsOverlayWithoutGetter(t *testing.T) {
 	if strings.Contains(source, "requestOverlayMiddleware") {
 		t.Fatalf("overlay middleware must not be generated:\n%s", source)
 	}
-	if !strings.Contains(source, "func requestOverlayFromFiber(ftx *fiber.Ctx) (overlay requestOverlay)") {
+	if !strings.Contains(source, "func requestOverlayFromFiber(ftx fiber.Ctx) (overlay requestOverlay)") {
 		t.Fatalf("expected named overlay snapshot from Fiber:\n%s", source)
 	}
 	if !strings.Contains(source, `ftx.Get("X-User-Id")`) {
@@ -152,7 +152,7 @@ func TestRenderTransportJsonRPC_SnapshotsOverlayWithoutGetter(t *testing.T) {
 	if !strings.Contains(source, `Cookies("x-supplier-id")`) {
 		t.Fatalf("expected Cookies for cookie overlay:\n%s", source)
 	}
-	if !strings.Contains(source, `ftx.SetUserContext(context.WithValue(ftx.UserContext(), keyRequestOverlay, requestOverlayFromFiber(ftx)))`) {
+	if !strings.Contains(source, `ftx.SetContext(context.WithValue(ftx.Context(), keyRequestOverlay, requestOverlayFromFiber(ftx)))`) {
 		t.Fatalf("serveBatch must snapshot overlay before workers:\n%s", source)
 	}
 	if strings.Count(source, "requestOverlayFromFiber(ftx)") != 1 {
@@ -236,6 +236,17 @@ func TestRenderJsonRPC_ReadsOverlayStructFromContext(t *testing.T) {
 	serveMethod := source[strings.Index(source, "func (http *httpAbac) _serveMethod("):] //nolint:gocritic // Index guarded by Contains above
 	if !strings.Contains(serveMethod, "requestOverlayFromFiber(ftx)") {
 		t.Fatalf("_serveMethod must snapshot overlay:\n%s", serveMethod)
+	}
+	mnaIdx := strings.Index(serveMethod, "SetStatusCode(fiber.StatusMethodNotAllowed)")
+	if mnaIdx < 0 {
+		t.Fatalf("_serveMethod must handle method not allowed:\n%s", serveMethod)
+	}
+	branch := serveMethod[mnaIdx:]
+	if end := strings.Index(branch, "\n\t}"); end > 0 {
+		branch = branch[:end]
+	}
+	if strings.Count(branch, "return") != 2 {
+		t.Fatalf("_serveMethod must return after 405 response, got:\n%s", branch)
 	}
 }
 
@@ -334,7 +345,7 @@ func TestRenderTransportJsonRPC_SkipsOverlayTypesWithoutKeys(t *testing.T) {
 		"type requestOverlay ",
 		"keyRequestOverlay",
 		"requestOverlayFromFiber",
-		"SetUserContext(context.WithValue",
+		"SetContext(context.WithValue",
 	} {
 		if strings.Contains(source, fragment) {
 			t.Fatalf("transport jsonrpc without overlay keys must not contain %q:\n%s", fragment, source)
@@ -418,7 +429,7 @@ func TestRenderJsonRPC_ContractWithoutKeysSkipsSnapshotWhenSiblingHasKeys(t *tes
 	if !strings.Contains(string(transportSrc), "requestOverlayFromFiber") {
 		t.Fatalf("shared serveBatch must snapshot when any contract needs overlay:\n%s", transportSrc)
 	}
-	if !strings.Contains(string(transportSrc), "SetUserContext(context.WithValue") {
+	if !strings.Contains(string(transportSrc), "SetContext(context.WithValue") {
 		t.Fatalf("shared serveBatch must WithValue overlay when keys exist:\n%s", transportSrc)
 	}
 

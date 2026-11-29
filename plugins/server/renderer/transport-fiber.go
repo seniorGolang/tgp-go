@@ -143,7 +143,7 @@ func (r *transportRenderer) limitBodyReaderFunc() Code {
 func (r *transportRenderer) bodyLimitFunc() Code {
 
 	return Func().Id("bodyLimit").
-		Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx")).
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx")).
 		Params(Id("limit").Int64()).
 		Block(
 			Id("limit").Op("=").Id("defaultBodyLimit"),
@@ -157,7 +157,7 @@ func (r *transportRenderer) bodyLimitFunc() Code {
 func (r *transportRenderer) streamBodyLimitFunc() Code {
 
 	return Func().Id("streamBodyLimit").
-		Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx")).
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx")).
 		Params(Id("limit").Int64()).
 		Block(
 			Id("limit").Op("=").Id("defaultBodyLimit"),
@@ -171,20 +171,20 @@ func (r *transportRenderer) streamBodyLimitFunc() Code {
 func (r *transportRenderer) decodeBodyReaderFunc() Code {
 
 	return Func().Id("decodeBodyReader").
-		Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx")).
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx")).
 		Params(Qual("io", "Reader")).
 		Block(
-			Return(Id("limitBodyReader").Call(Id("ensureBodyReader").Call(Id(VarNameFtx).Dot("Context").Call().Dot("RequestBodyStream").Call()), Id("bodyLimit").Call(Id(VarNameFtx)))),
+			Return(Id("limitBodyReader").Call(Id("ensureBodyReader").Call(Id(VarNameFtx).Dot("RequestCtx").Call().Dot("RequestBodyStream").Call()), Id("bodyLimit").Call(Id(VarNameFtx)))),
 		)
 }
 
 func (r *transportRenderer) streamBodyReaderFunc() Code {
 
 	return Func().Id("streamBodyReader").
-		Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx")).
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx")).
 		Params(Qual("io", "Reader")).
 		Block(
-			Return(Id("limitBodyReader").Call(Id("ensureBodyReader").Call(Id(VarNameFtx).Dot("Context").Call().Dot("RequestBodyStream").Call()), Id("streamBodyLimit").Call(Id(VarNameFtx)))),
+			Return(Id("limitBodyReader").Call(Id("ensureBodyReader").Call(Id(VarNameFtx).Dot("RequestCtx").Call().Dot("RequestBodyStream").Call()), Id("streamBodyLimit").Call(Id(VarNameFtx)))),
 		)
 }
 
@@ -220,10 +220,10 @@ func (r *transportRenderer) renderFiberLogger(srcFile *GoFile) {
 
 	srcFile.Line().Func().Params(Id("srv").Op("*").Id("Server")).
 		Id("setLogger").
-		Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx")).
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx")).
 		Error().
 		BlockFunc(func(bg *Group) {
-			bg.Id("ctx").Op(":=").Id(VarNameFtx).Dot("UserContext").Call()
+			bg.Id("ctx").Op(":=").Id(VarNameFtx).Dot("Context").Call()
 			bg.If(fromCtxLogger(Id("ctx")).Op("!=").Nil()).Block(
 				Return(Id(VarNameFtx).Dot("Next").Call()),
 			)
@@ -232,7 +232,7 @@ func (r *transportRenderer) renderFiberLogger(srcFile *GoFile) {
 				Id("levelName").Op("=").Id(VarNameFtx).Dot("Get").Call(Id("logLevelHeader")),
 			)
 			bg.If(Id("levelName").Op("==").Lit("")).Block(
-				Id(VarNameFtx).Dot("SetUserContext").Call(withCtxLogger(Id("ctx"), requestLoggerCall(Id("ctx")))),
+				Id(VarNameFtx).Dot("SetContext").Call(withCtxLogger(Id("ctx"), requestLoggerCall(Id("ctx")))),
 				Return(Id(VarNameFtx).Dot("Next").Call()),
 			)
 			bg.Var().Id("level").Qual(PackageSlog, "Level")
@@ -242,7 +242,7 @@ func (r *transportRenderer) renderFiberLogger(srcFile *GoFile) {
 				Case(Lit("warn"), Lit("WARN")).Block(Id("level").Op("=").Qual(PackageSlog, "LevelWarn")),
 				Case(Lit("error"), Lit("ERROR")).Block(Id("level").Op("=").Qual(PackageSlog, "LevelError")),
 				Default().Block(
-					Id(VarNameFtx).Dot("SetUserContext").Call(withCtxLogger(Id("ctx"), requestLoggerCall(Id("ctx")))),
+					Id(VarNameFtx).Dot("SetContext").Call(withCtxLogger(Id("ctx"), requestLoggerCall(Id("ctx")))),
 					Return(Id(VarNameFtx).Dot("Next").Call()),
 				),
 			)
@@ -254,7 +254,7 @@ func (r *transportRenderer) renderFiberLogger(srcFile *GoFile) {
 				Id("handler"): Id("baseHandler"),
 				Id("level"):   Id("levelVar"),
 			}))
-			bg.Id(VarNameFtx).Dot("SetUserContext").Call(withCtxLogger(Id("ctx"), Id("levelLogger")))
+			bg.Id(VarNameFtx).Dot("SetContext").Call(withCtxLogger(Id("ctx"), Id("levelLogger")))
 			bg.Return(Id(VarNameFtx).Dot("Next").Call())
 		})
 }
@@ -262,7 +262,7 @@ func (r *transportRenderer) renderFiberLogger(srcFile *GoFile) {
 func (r *transportRenderer) renderFiberRecover(srcFile *GoFile) {
 
 	srcFile.Line().Func().Id("recoverHandler").
-		Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx")).
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx")).
 		Error().
 		BlockFunc(func(bg *Group) {
 			bg.Id("path").Op(":=").Id("metricRoutePath").Call(Id(VarNameFtx))
@@ -275,10 +275,10 @@ func (r *transportRenderer) renderFiberRecover(srcFile *GoFile) {
 						Err().Op("=").Qual(PackageFmt, "Errorf").Call(Lit("%v"), Id("r")),
 					)
 					ig.If(List(Id("server"), Id("ok")).Op(":=").Id(VarNameFtx).Dot("Locals").Call(Lit("server")).Assert(Op("*").Id("Server")).Op(";").Id("ok").Op("&&").Id("server").Dot("metrics").Op("!=").Nil()).BlockFunc(func(pg *Group) {
-						pg.Id("clientID").Op(":=").Qual(r.pkgPath(r.outDir)+"/srvctx", "GetClientID").Call(Id(VarNameFtx).Dot("UserContext").Call())
+						pg.Id("clientID").Op(":=").Qual(r.pkgPath(r.outDir)+"/srvctx", "GetClientID").Call(Id(VarNameFtx).Dot("Context").Call())
 						pg.Id("server").Dot("metrics").Dot("PanicsTotal").Dot("WithLabelValues").Call(Id("path"), Id("method"), Id("clientID")).Dot("Inc").Call()
 					})
-					ig.If(Id("logger").Op(":=").Qual(r.pkgPath(r.outDir)+"/srvctx", "FromCtx").Types(Op("*").Qual(PackageSlog, "Logger")).Call(Id(VarNameFtx).Dot("UserContext").Call()).Op(";").Id("logger").Op("!=").Nil()).Block(
+					ig.If(Id("logger").Op(":=").Qual(r.pkgPath(r.outDir)+"/srvctx", "FromCtx").Types(Op("*").Qual(PackageSlog, "Logger")).Call(Id(VarNameFtx).Dot("Context").Call()).Op(";").Id("logger").Op("!=").Nil()).Block(
 						Id("logger").Dot("Error").Call(Lit("panic occurred"),
 							Qual(PackageSlog, "Any").Call(Lit("error"), Qual(PackageFmt, "Errorf").Call(Lit("recover: %w"), Err())),
 							Qual(PackageSlog, "String").Call(Lit("method"), Id("method")),

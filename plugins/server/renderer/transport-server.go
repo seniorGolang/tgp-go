@@ -125,6 +125,7 @@ func (r *transportRenderer) renderServerFunctions(srcFile *GoFile) {
 	srcFile.Line().Add(r.healthServerStopMethod())
 	srcFile.Line().Add(r.serverNewFunc())
 	srcFile.Line().Add(r.fiberFunc())
+	srcFile.Line().Add(r.listenFunc())
 	srcFile.Line().Add(r.withLogFunc())
 	srcFile.Line().Add(r.serveHealthFunc())
 	if !r.hasJSONRPC() {
@@ -279,11 +280,11 @@ func (r *transportRenderer) healthServerHandleMethod() Code {
 
 	return Func().Params(Id("hs").Op("*").Id("HealthServer")).
 		Id("handle").
-		Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx")).
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx")).
 		Params(Id("err").Error()).
 		BlockFunc(func(bg *Group) {
 			bg.If(Id("hs").Dot("check").Op("!=").Nil()).BlockFunc(func(ig *Group) {
-				ig.List(Id("checkCtx"), Id("cancel")).Op(":=").Qual(PackageContext, "WithTimeout").Call(Id(VarNameFtx).Dot("UserContext").Call(), Id("hs").Dot("checkTimeout"))
+				ig.List(Id("checkCtx"), Id("cancel")).Op(":=").Qual(PackageContext, "WithTimeout").Call(Id(VarNameFtx).Dot("Context").Call(), Id("hs").Dot("checkTimeout"))
 				ig.Defer().Id("cancel").Call()
 				ig.If(Err().Op("=").Id("hs").Dot("check").Call(Id("checkCtx")).Op(";").Err().Op("!=").Nil()).Block(
 					Return(Id(VarNameFtx).Dot("SendStatus").Call(Qual(PackageFiber, "StatusServiceUnavailable"))),
@@ -324,12 +325,12 @@ func (r *transportRenderer) clientIDMiddleware() Code {
 	srvctxPkgPath := r.pkgPath(r.outDir) + "/srvctx"
 	return Func().Params(Id("srv").Op("*").Id("Server")).
 		Id("clientIDMiddleware").
-		Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx")).
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx")).
 		Params(Error()).
 		BlockFunc(func(bg *Group) {
 			bg.Id("clientID").Op(":=").Id("srv").Dot("boundClientID").Call(Id("normalizeClientID").Call(Id(VarNameFtx).Dot("Get").Call(Lit("X-Client-Id"))))
-			bg.Id("ctx").Op(":=").Id(VarNameFtx).Dot("UserContext").Call()
-			bg.Id(VarNameFtx).Dot("SetUserContext").Call(
+			bg.Id("ctx").Op(":=").Id(VarNameFtx).Dot("Context").Call()
+			bg.Id(VarNameFtx).Dot("SetContext").Call(
 				Qual(srvctxPkgPath, "WithCtx").Call(Id("ctx"), Qual(srvctxPkgPath, "ClientID").Call(Id("clientID"))),
 			)
 			bg.Return(Id(VarNameFtx).Dot("Next").Call())
@@ -341,7 +342,7 @@ func (r *transportRenderer) bearerMiddleware() Code {
 	srvctxPkgPath := r.pkgPath(r.outDir) + "/srvctx"
 	return Func().Params(Id("srv").Op("*").Id("Server")).
 		Id("bearerMiddleware").
-		Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx")).
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx")).
 		Params(Err().Error()).
 		BlockFunc(func(bg *Group) {
 			bg.If(Id("srv").Dot("auth").Op("==").Nil()).Block(
@@ -358,27 +359,27 @@ func (r *transportRenderer) bearerMiddleware() Code {
 			bg.Id("token").Op(":=").Qual(PackageStrings, "TrimSpace").Call(Id("header").Index(Len(Id("prefix")), Empty()))
 			bg.Var().Id("subject").String()
 			bg.Var().Id("out").Qual(PackageContext, "Context")
-			bg.If(List(Id("out"), Id("subject"), Err()).Op("=").Id("srv").Dot("auth").Dot("Authenticate").Call(Id(VarNameFtx).Dot("UserContext").Call(), Id("token")).Op(";").Err().Op("!=").Nil()).BlockFunc(func(ig *Group) {
+			bg.If(List(Id("out"), Id("subject"), Err()).Op("=").Id("srv").Dot("auth").Dot("Authenticate").Call(Id(VarNameFtx).Dot("Context").Call(), Id("token")).Op(";").Err().Op("!=").Nil()).BlockFunc(func(ig *Group) {
 				ig.Id("reason").Op(":=").Lit("invalid")
 				ig.If(Qual(PackageErrors, "Is").Call(Err(), Id("errBearerForbidden"))).Block(
 					Id("reason").Op("=").Lit("forbidden"),
 				)
 				ig.Return(Id("srv").Dot("denyBearer").Call(Id(VarNameFtx), Id("reason"), Id("subject")))
 			})
-			bg.Id(VarNameFtx).Dot("SetUserContext").Call(
+			bg.Id(VarNameFtx).Dot("SetContext").Call(
 				Qual(srvctxPkgPath, "WithCtx").Call(Id("out"), Qual(srvctxPkgPath, "Subject").Call(Id("subject"))),
 			)
 			bg.Return(Id(VarNameFtx).Dot("Next").Call())
 		}).Line().
 		Func().Params(Id("srv").Op("*").Id("Server")).
 		Id("denyBearer").
-		Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx"), Id("reason").String(), Id("subject").String()).
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx"), Id("reason").String(), Id("subject").String()).
 		Params(Err().Error()).
 		BlockFunc(func(bg *Group) {
 			bg.If(Id("srv").Dot("log").Op("!=").Nil()).BlockFunc(func(lg *Group) {
 				lg.Id("attrs").Op(":=").Index().Any().Values(Lit("reason"), Id("reason"))
 				lg.If(Id("subject").Op("!=").Lit("")).Block(
-					Id("attrs").Op("=").Append(Id("attrs"), Lit("subject"), Id("subject")),
+					Id("attrs").Op("=").Append(Id("attrs"), Lit("subject"), Id("clipString").Call(Id("subject"), Id("maxLogFieldLength"))),
 				)
 				lg.Id("srv").Dot("log").Dot("Warn").Call(Lit("auth denied"), Id("attrs").Op("..."))
 			})
@@ -397,7 +398,7 @@ func (r *transportRenderer) bearerMiddleware() Code {
 		}).Line().
 		Func().Params(Id("srv").Op("*").Id("Server")).
 		Id("resourceMetadata").
-		Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx")).
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx")).
 		Params(Err().Error()).
 		BlockFunc(func(bg *Group) {
 			bg.If(Len(Id("srv").Dot("authMetadata")).Op("==").Lit(0)).Block(
@@ -414,12 +415,12 @@ func (r *transportRenderer) inFlightMiddleware() Code {
 	srvctxPkgPath := r.pkgPath(r.outDir) + "/srvctx"
 	return Func().Params(Id("srv").Op("*").Id("Server")).
 		Id("inFlightMiddleware").
-		Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx")).
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx")).
 		Params(Error()).
 		BlockFunc(func(bg *Group) {
 			bg.If(Id("srv").Dot("metrics").Op("!=").Nil()).BlockFunc(func(ig *Group) {
 				ig.Id("path").Op(":=").Id("metricRoutePath").Call(Id(VarNameFtx))
-				ig.Id("clientID").Op(":=").Qual(srvctxPkgPath, "GetClientID").Call(Id(VarNameFtx).Dot("UserContext").Call())
+				ig.Id("clientID").Op(":=").Qual(srvctxPkgPath, "GetClientID").Call(Id(VarNameFtx).Dot("Context").Call())
 				ig.Id("srv").Dot("metrics").Dot("RequestsInFlight").Dot("WithLabelValues").Call(Id("path"), Id("clientID")).Dot("Inc").Call()
 				ig.Defer().Id("srv").Dot("metrics").Dot("RequestsInFlight").Dot("WithLabelValues").Call(Id("path"), Id("clientID")).Dot("Dec").Call()
 			})
@@ -432,13 +433,13 @@ func (r *transportRenderer) requestDurationMiddleware() Code {
 	srvctxPkgPath := r.pkgPath(r.outDir) + "/srvctx"
 	return Func().Params(Id("srv").Op("*").Id("Server")).
 		Id("requestDurationMiddleware").
-		Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx")).
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx")).
 		Params(Error()).
 		BlockFunc(func(bg *Group) {
 			bg.If(Id("srv").Dot("metrics").Op("!=").Nil()).BlockFunc(func(ig *Group) {
 				ig.Id("start").Op(":=").Qual(PackageTime, "Now").Call()
 				ig.Defer().Func().Params().Block(
-					Id("clientID").Op(":=").Qual(srvctxPkgPath, "GetClientID").Call(Id(VarNameFtx).Dot("UserContext").Call()),
+					Id("clientID").Op(":=").Qual(srvctxPkgPath, "GetClientID").Call(Id(VarNameFtx).Dot("Context").Call()),
 					Id("srv").Dot("metrics").Dot("RequestDuration").Dot("WithLabelValues").Call(Id("clientID")).Dot("Observe").Call(
 						Qual(PackageTime, "Since").Call(Id("start")).Dot("Seconds").Call(),
 					),

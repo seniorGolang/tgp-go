@@ -45,7 +45,7 @@ func (r *contractRenderer) RenderJSONRPC() (err error) {
 		methodName := strings.ToLower(method.Name)
 		srcFile.Func().Params(Id("http").Op("*").Id("http" + r.contract.Name)).
 			Id("serve" + method.Name).
-			Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx")).
+			Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx")).
 			Params(Err().Error()).
 			Block(
 				Return().Id("http").Dot("_serveMethod").Call(Id(VarNameFtx), Lit(methodName), Id("http").Dot(toLowerCamel(method.Name))),
@@ -64,11 +64,11 @@ func (r *contractRenderer) rpcMethodFuncWithFiberCtx(_srcFile *GoFile, _typeGen 
 
 	return Func().Params(Id("http").Op("*").Id("http"+r.contract.Name)).
 		Id(toLowerCamel(method.Name)).
-		Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx"), Id("requestBase").Id("baseJSONRPC")).
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx"), Id("requestBase").Id("baseJSONRPC")).
 		Params(Id("responseBase").Op("*").Id("baseJSONRPC")).
 		BlockFunc(func(bg *Group) {
 			bg.Line()
-			bg.Return(Id("http").Dot(toLowerCamel(method.Name)+"WithContext").Call(Id(VarNameFtx).Dot("UserContext").Call(), Id("requestBase")))
+			bg.Return(Id("http").Dot(toLowerCamel(method.Name)+"WithContext").Call(Id(VarNameFtx).Dot("Context").Call(), Id("requestBase")))
 		})
 }
 
@@ -153,7 +153,7 @@ func (r *contractRenderer) serveMethodFunc(jsonPkg string) (c Code) {
 	return Func().Params(Id("http").Op("*").Id("http" + r.contract.Name)).
 		Id("_serveMethod").
 		ParamsFunc(func(pg *Group) {
-			pg.Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx")
+			pg.Id(VarNameFtx).Qual(PackageFiber, "Ctx")
 			pg.Id("methodName").String()
 			pg.Id("methodHandler").Id("methodJsonRPCWithFiber")
 		}).
@@ -169,6 +169,7 @@ func (r *contractRenderer) serveMethodFunc(jsonPkg string) (c Code) {
 				ig.If(List(Id("_"), Err()).Op("=").Id(VarNameFtx).Dot("WriteString").Call(Lit("only POST method supported")).Op(";").Err().Op("!=").Nil()).Block(
 					Return(),
 				)
+				ig.Return()
 			})
 			bg.Var().Id("request").Id("baseJSONRPC")
 			bg.Var().Id("response").Op("*").Id("baseJSONRPC")
@@ -186,7 +187,7 @@ func (r *contractRenderer) serveMethodFunc(jsonPkg string) (c Code) {
 				)
 				ig.Return().Id("sendHTTPError").Call(Id(VarNameFtx), Qual(PackageFiber, "StatusBadRequest"), Lit("invalid JSON-RPC request: ").Op("+").Err().Dot("Error").Call())
 			})
-			bg.If(Id(VarNameFtx).Dot("UserContext").Call().Dot("Err").Call().Op("!=").Nil()).Block(
+			bg.If(Id(VarNameFtx).Dot("Context").Call().Dot("Err").Call().Op("!=").Nil()).Block(
 				Return().Id("sendJSONRPCResponse").Call(Id(VarNameFtx), Id("request").Dot("ID"), Id("makeErrorResponseJsonRPC").Call(Id("request").Dot("ID"), Id("invalidRequestError"), Lit("request context cancelled"), Nil())),
 			)
 			bg.Id("methodNameOrigin").Op(":=").Id("request").Dot("Method")
@@ -210,7 +211,7 @@ func (r *contractRenderer) serviceServeBatchFunc(_jsonPkg string) (c Code) {
 	servicePath := r.batchPath()
 	return Func().Params(Id("http").Op("*").Id("http" + r.contract.Name)).
 		Id("serveBatch").
-		Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx")).
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx")).
 		Params(Id("err").Error()).
 		BlockFunc(func(bg *Group) {
 			bg.Line()
@@ -219,7 +220,7 @@ func (r *contractRenderer) serviceServeBatchFunc(_jsonPkg string) (c Code) {
 			}
 			bg.Var().Id("single").Bool()
 			bg.Var().Id("requests").Op("[]").Id("baseJSONRPC")
-			bg.Id("clientID").Op(":=").Qual(srvctxPkgPath, "GetClientID").Call(Id(VarNameFtx).Dot("UserContext").Call())
+			bg.Id("clientID").Op(":=").Qual(srvctxPkgPath, "GetClientID").Call(Id(VarNameFtx).Dot("Context").Call())
 			bg.Id("methods").Op(":=").Id("http").Dot("srv").Dot("jsonRPCMethodMaps").Index(Lit(servicePath))
 			bg.Id("methodHTTP").Op(":=").Id(VarNameFtx).Dot("Method").Call()
 			bg.If(Id("methodHTTP").Op("!=").Qual(PackageFiber, "MethodPost")).BlockFunc(func(ig *Group) {
@@ -257,7 +258,7 @@ func (r *contractRenderer) serviceServeBatchFunc(_jsonPkg string) (c Code) {
 					),
 				).Call()
 				ig.Return(Id("sendJSONRPCResponse").Call(Id(VarNameFtx), Id("requests").Op("[").Lit(0).Op("]").Dot("ID"), Id("http").Dot("srv").Dot("doSingleBatch").
-					Call(Id(VarNameFtx).Dot("UserContext").Call(), Id("requests").Op("[").Lit(0).Op("]"), Id("methods")),
+					Call(Id(VarNameFtx).Dot("Context").Call(), Id("requests").Op("[").Lit(0).Op("]"), Id("methods")),
 				))
 			})
 			bg.Defer().Func().Params().Block(

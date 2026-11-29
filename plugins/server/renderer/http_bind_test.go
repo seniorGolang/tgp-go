@@ -59,8 +59,8 @@ func TestRenderREST_FormUsesBodyParserOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	source := string(content)
-	if !strings.Contains(source, "BodyParser(&request)") {
-		t.Fatalf("form must use BodyParser:\n%s", source)
+	if !strings.Contains(source, "Bind().Body(&request)") {
+		t.Fatalf("form must use Bind().Body:\n%s", source)
 	}
 	if strings.Contains(source, "SetBodyRaw") || strings.Contains(source, "ReadAll(bodyStream)") {
 		t.Fatalf("form must not ReadAll+SetBodyRaw:\n%s", source)

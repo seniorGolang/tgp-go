@@ -56,7 +56,7 @@ func TestRenderTransportServer_ClientIDMiddlewareAlwaysRegistered(t *testing.T) 
 	}
 	source := string(content)
 
-	if !strings.Contains(source, "func (srv *Server) clientIDMiddleware(ftx *fiber.Ctx) error") {
+	if !strings.Contains(source, "func (srv *Server) clientIDMiddleware(ftx fiber.Ctx) error") {
 		t.Fatalf("clientIDMiddleware must always be generated, got:\n%s", source)
 	}
 	if !strings.Contains(source, `srv.srvHTTP.Use(srv.clientIDMiddleware)`) {
@@ -376,11 +376,11 @@ func TestRenderTransportServer_ServeHealthOptions(t *testing.T) {
 		"type HealthOption func(hs *HealthServer)",
 		"func WithResponse(response any) (opt HealthOption)",
 		"func WithCheck(check func(ctx context.Context) (err error)) (opt HealthOption)",
-		"func (hs *HealthServer) handle(ftx *fiber.Ctx) (err error)",
+		"func (hs *HealthServer) handle(ftx fiber.Ctx) (err error)",
 		"func ServeHealth(log *slog.Logger, path string, address string, opts ...HealthOption) (hs *HealthServer)",
 		"checkTimeout: defaultHealthCheckTimeout",
 		"hs.srv.Get(path, hs.handle)",
-		"checkCtx, cancel := context.WithTimeout(ftx.UserContext(), hs.checkTimeout)",
+		"checkCtx, cancel := context.WithTimeout(ftx.Context(), hs.checkTimeout)",
 		"return ftx.SendStatus(fiber.StatusServiceUnavailable)",
 		"_, err = ftx.Write(hs.responseBody)",
 		"hs.responseBody, err = ",

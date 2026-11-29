@@ -120,29 +120,6 @@ func (r *ClientRenderer) fieldTypeFromTypeRef(ctx context.Context, typeRef *mode
 	}
 
 	if typeRef.IsSlice || typeRef.ArrayLen > 0 {
-		if typeRef.TypeID != "" {
-			typ, ok := r.project.Types[typeRef.TypeID]
-			if ok && typ.ImportPkgPath != "" && typ.TypeName != "" {
-				if !r.isTypeFromCurrentProject(typ.ImportPkgPath) {
-					for range typeRef.NumberOfPointers {
-						c.Op("*")
-					}
-					if srcFile, ok := ctx.Value(keyCode).(GoFile); ok {
-						packageName := typ.PkgName
-						if packageName == "" {
-							packageName = filepath.Base(typ.ImportPkgPath)
-						}
-						if typ.ImportAlias != "" && typ.ImportAlias != packageName {
-							srcFile.ImportName(typ.ImportPkgPath, typ.ImportAlias)
-							return c.Qual(typ.ImportPkgPath, typ.TypeName)
-						}
-						srcFile.ImportName(typ.ImportPkgPath, packageName)
-						return c.Qual(typ.ImportPkgPath, typ.TypeName)
-					}
-					return c.Qual(typ.ImportPkgPath, typ.TypeName)
-				}
-			}
-		}
 		for range typeRef.NumberOfPointers {
 			c.Op("*")
 		}

@@ -74,7 +74,7 @@ func (r *transportRenderer) renderJSONRPCFunctions(srcFile *GoFile) {
 	srcFile.Line()
 	srcFile.Line().Type().Id("methodJsonRPCWithFiber").
 		Func().
-		Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx"), Id("requestBase").Id("baseJSONRPC")).
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx"), Id("requestBase").Id("baseJSONRPC")).
 		Params(Id("responseBase").Op("*").Id("baseJSONRPC"))
 	srcFile.Line()
 	srcFile.Line().Add(r.initJSONRPCMethodMaps())
@@ -188,7 +188,7 @@ func (r *transportRenderer) requestOverlayFromFiberFunc() (c Code) {
 
 	headerNames, cookieNames := r.jsonRPCUsedOverlayKeys()
 	return Line().Func().Id("requestOverlayFromFiber").
-		Params(Id(VarNameFtx).Op("*").Qual(PackageFiber, "Ctx")).
+		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx")).
 		Params(Id("overlay").Id("requestOverlay")).
 		BlockFunc(func(block *Group) {
 			for _, name := range headerNames {
@@ -203,9 +203,9 @@ func (r *transportRenderer) requestOverlayFromFiberFunc() (c Code) {
 
 func setRequestOverlayContext() (c Code) {
 
-	return Id(VarNameFtx).Dot("SetUserContext").Call(
+	return Id(VarNameFtx).Dot("SetContext").Call(
 		Qual(PackageContext, "WithValue").Call(
-			Id(VarNameFtx).Dot("UserContext").Call(),
+			Id(VarNameFtx).Dot("Context").Call(),
 			Id("keyRequestOverlay"),
 			Id("requestOverlayFromFiber").Call(Id(VarNameFtx)),
 		),

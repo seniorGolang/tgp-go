@@ -29,7 +29,7 @@ func TestRenderTransportLimits_NormalizeClientID(t *testing.T) {
 		"func hashClientID(id string) (h uint64)",
 		"func (srv *Server) boundClientID(id string) (out string)",
 		"func clipString(value string, maxLen int) (out string)",
-		"func metricRoutePath(ftx *fiber.Ctx) (path string)",
+		"func metricRoutePath(ftx fiber.Ctx) (path string)",
 		"maxClientIDLength",
 		`"unknown"`,
 		`"invalid"`,
@@ -145,7 +145,6 @@ func TestRenderTransportOptions_SetFiberCfgForcesImmutable(t *testing.T) {
 	for _, want := range []string{
 		"srv.config.Immutable = true",
 		"srv.config.StreamRequestBody = true",
-		"srv.config.DisableStartupMessage = true",
 		"srv.config.DisablePreParseMultipartForm = true",
 	} {
 		if !strings.Contains(setFiber, want) {

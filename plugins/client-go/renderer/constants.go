@@ -21,7 +21,6 @@ const (
 	PackageSort           = "sort"
 	PackageUUID           = "github.com/google/uuid"
 	PackageOAuth2         = "golang.org/x/oauth2"
-	PackageFiber          = "github.com/gofiber/fiber/v2"
 	PackageSlog           = "log/slog"
 	PackagePrometheus     = "github.com/prometheus/client_golang/prometheus"
 	PackagePrometheusAuto = "github.com/prometheus/client_golang/prometheus/promauto"

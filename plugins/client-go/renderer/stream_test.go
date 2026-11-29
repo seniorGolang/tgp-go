@@ -114,6 +114,18 @@ func TestRenderServiceClient_GeneratesWebSocketStream(t *testing.T) {
 			t.Fatalf("generated stream cancellation missing %q:\n%s", fragment, source)
 		}
 	}
+	if strings.Contains(source, "errs <-chan error") {
+		t.Fatalf("WS stream client must keep its signature without errs channel:\n%s", source)
+	}
+	if strings.Contains(source, "errCh") {
+		t.Fatalf("WS stream client must not carry the SSE error channel:\n%s", source)
+	}
+	if !strings.Contains(source, "err = message.Error") {
+		t.Fatalf("WS input stream must deliver the JSON-RPC error structurally, got:\n%s", source)
+	}
+	if strings.Contains(source, `fmt.Errorf("%d: %s"`) {
+		t.Fatalf("stream client must not flatten errors to text:\n%s", source)
+	}
 	if _, err = os.Stat(filepath.Join(dir, "stream.go")); err != nil {
 		t.Fatalf("expected package stream helpers: %v", err)
 	}
@@ -130,6 +142,14 @@ func TestRenderServiceClient_GeneratesWebSocketStream(t *testing.T) {
 	}
 	if !strings.Contains(helperSrc, "cli.httpURL(streamPath, query)") {
 		t.Fatalf("wsURL must delegate path join to httpURL:\n%s", helperSrc)
+	}
+	for _, fragment := range []string{
+		"func (err rpcError) Error() (msg string)",
+		"func (err rpcError) Code() (code int)",
+	} {
+		if !strings.Contains(helperSrc, fragment) {
+			t.Fatalf("stream helpers must expose rpcError accessors, missing %q:\n%s", fragment, helperSrc)
+		}
 	}
 }
 
@@ -190,6 +210,9 @@ func TestRenderServiceClient_SkipsImplicitDialAndDropsSyncResults(t *testing.T) 
 	if !strings.Contains(source, "func (cli *ClientLive) Subscribe(ctx context.Context, symbol string) (ticks <-chan string, err error)") {
 		t.Fatalf("expected client signature without locale/count, got:\n%s", source)
 	}
+	if !strings.Contains(source, "func (cli *ClientLive) SubscribeSSE(ctx context.Context, symbol string) (ticks <-chan string, status <-chan string, errs <-chan error, err error)") {
+		t.Fatalf("SSE variant signature must carry status and errs channels:\n%s", source)
+	}
 	if strings.Contains(source, "locale") {
 		t.Fatalf("implicit locale must not appear in client stream method:\n%s", source)
 	}
@@ -225,5 +248,91 @@ func TestRenderServiceClient_SkipsImplicitDialAndDropsSyncResults(t *testing.T) 
 		if !strings.Contains(optionsSource, fragment) {
 			t.Fatalf("client options missing %q:\n%s", fragment, optionsSource)
 		}
+	}
+}
+
+func TestRenderServiceClient_SSEStreamDeliversSubscribeError(t *testing.T) {
+
+	project := &model.Project{
+		ModulePath: "example",
+		Types:      map[string]*model.Type{},
+		Contracts: []*model.Contract{
+			{
+				Name:    "Live",
+				PkgPath: "example/live",
+				Annotations: tags.DocTags{
+					model.TagServerSSE:  "",
+					model.TagHTTPPrefix: "api/v1",
+				},
+				Methods: []*model.Method{
+					{
+						Name: "Subscribe",
+						Annotations: tags.DocTags{
+							model.TagStream:  model.StreamModeServer,
+							model.TagSSEPath: "/sse/live/subscribe",
+						},
+						Args: []*model.Variable{
+							{Name: "ctx", TypeID: "context:Context"},
+							{Name: "symbol", TypeID: "string"},
+						},
+						Results: []*model.Variable{
+							{Name: "ticks", ChanOf: &model.TypeRef{TypeID: "string"}, ChanDirection: 2},
+							{Name: "err", TypeID: "error"},
+						},
+					},
+				},
+			},
+		},
+	}
+	dir := filepath.Join(t.TempDir(), "client")
+	renderer := NewClientRenderer(project, dir, "example", "client")
+	if err := renderer.RenderPathHelpers(); err != nil {
+		t.Fatalf("RenderPathHelpers: %v", err)
+	}
+	if err := renderer.RenderStreamHelpers(); err != nil {
+		t.Fatalf("RenderStreamHelpers: %v", err)
+	}
+	if err := renderer.RenderServiceClient(project.Contracts[0]); err != nil {
+		t.Fatalf("RenderServiceClient: %v", err)
+	}
+	source := mustRead(t, filepath.Join(dir, "live-client.go"))
+	if !strings.Contains(source, "func (cli *ClientLive) Subscribe(ctx context.Context, symbol string) (ticks <-chan string, status <-chan string, errs <-chan error, err error)") {
+		t.Fatalf("SSE signature must carry status and errs channels:\n%s", source)
+	}
+	for _, fragment := range []string{
+		"errCh := make(chan error, 1)",
+		"errs = errCh",
+		"statusCh := make(chan string, 8)",
+		"status = statusCh",
+		"if message.Error != nil {",
+		"errCh <- message.Error",
+	} {
+		if !strings.Contains(source, fragment) {
+			t.Fatalf("generated SSE client must deliver subscription error, missing %q:\n%s", fragment, source)
+		}
+	}
+	for _, fragment := range []string{
+		"if strings.HasPrefix(line, \":\") {",
+		"comment := strings.TrimSpace(line[1:])",
+		"case statusCh <- comment:",
+		"case <-ctx.Done():",
+	} {
+		if !strings.Contains(source, fragment) {
+			t.Fatalf("generated SSE client must surface comments as status, missing %q:\n%s", fragment, source)
+		}
+	}
+	for _, fragment := range []string{
+		"close(errs)",
+		"errs <- message.Error",
+	} {
+		if strings.Contains(source, fragment) {
+			t.Fatalf("generated SSE client must not close or send the receive-only errs result, got %q:\n%s", fragment, source)
+		}
+	}
+	if closed, items := strings.Index(source, "close(errCh)"), strings.Index(source, "close(items)"); closed < 0 || items < 0 || closed > items {
+		t.Fatalf("close(errCh) must precede close(items):\n%s", source)
+	}
+	if status, items := strings.Index(source, "close(statusCh)"), strings.Index(source, "close(items)"); status < 0 || status > items {
+		t.Fatalf("close(statusCh) must precede close(items):\n%s", source)
 	}
 }

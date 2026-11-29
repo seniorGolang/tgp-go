@@ -3,10 +3,12 @@
 package runtime
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
 	"strings"
+	"time"
 )
 
 // Handler возвращает http.Handler Streamable HTTP MCP endpoint.
@@ -27,8 +29,12 @@ func (s *Engine) Handler() (handler http.Handler) {
 
 func (s *Engine) serveHTTP(writer http.ResponseWriter, request *http.Request) {
 
-	if request.Method == http.MethodGet || request.Method == http.MethodDelete {
-		writer.WriteHeader(http.StatusMethodNotAllowed)
+	if request.Method == http.MethodGet {
+		s.serveStream(writer, request)
+		return
+	}
+	if request.Method == http.MethodDelete {
+		s.serveDelete(writer, request)
 		return
 	}
 	if request.Method != http.MethodPost {
@@ -67,7 +73,7 @@ func (s *Engine) serveHTTP(writer http.ResponseWriter, request *http.Request) {
 		return
 	}
 	if msg.IsNotification() && msg.Method != "" {
-		if msg.Method == "notifications/cancelled" {
+		if msg.Method == "notifications/cancelled" || msg.Method == "notifications/initialized" {
 			_ = s.Handle(request.Context(), msg, discardEmitter{})
 		}
 		writer.WriteHeader(http.StatusAccepted)
@@ -76,6 +82,10 @@ func (s *Engine) serveHTTP(writer http.ResponseWriter, request *http.Request) {
 	meta, metaErr := ParseRequestMeta(msg.Params)
 	if metaErr != nil {
 		writeHTTPError(writer, http.StatusBadRequest, NewErrorMessage(msg.ID, ErrorInvalidParams, metaErr.Error(), nil))
+		return
+	}
+	if sessionID := request.Header.Get(HeaderSessionID); sessionID != "" && !s.sessionAlive(sessionID) {
+		writeHTTPError(writer, http.StatusNotFound, NewErrorMessage(msg.ID, ErrorInvalidRequest, "session not found: initialize again", nil))
 		return
 	}
 	paramHeaders := map[string]string{}
@@ -97,7 +107,7 @@ func (s *Engine) serveHTTP(writer http.ResponseWriter, request *http.Request) {
 		writeHTTPError(writer, http.StatusBadRequest, NewErrorMessage(msg.ID, protocol.Code, protocol.Message, protocol.Data))
 		return
 	}
-	if meta.ProtocolVersion != ProtocolVersion {
+	if meta.ProtocolVersion != "" && !s.versionSupported(meta.ProtocolVersion) {
 		protocol := UnsupportedVersion(meta.ProtocolVersion, s.Supported)
 		writeHTTPError(writer, http.StatusBadRequest, NewErrorMessage(msg.ID, protocol.Code, protocol.Message, protocol.Data))
 		return
@@ -105,6 +115,11 @@ func (s *Engine) serveHTTP(writer http.ResponseWriter, request *http.Request) {
 	if _, ok := s.methods[msg.Method]; !ok {
 		writeHTTPError(writer, http.StatusNotFound, NewErrorMessage(msg.ID, ErrorMethodNotFound, "Method not found: "+msg.Method, nil))
 		return
+	}
+	if msg.Method == "initialize" {
+		if sessionID := s.startSession(); sessionID != "" {
+			writer.Header().Set(HeaderSessionID, sessionID)
+		}
 	}
 	useSSE := msg.Method == "subscriptions/listen" || PreferSSE(request.Header.Get("Accept"))
 	var emitter Emitter
@@ -134,6 +149,87 @@ func (s *Engine) serveHTTP(writer http.ResponseWriter, request *http.Request) {
 		}
 		_ = emitter.Result(NewErrorMessage(msg.ID, ErrorInternal, err.Error(), nil))
 	}
+}
+
+// serveStream открывает поток событий сессии (план Н7.6): клиент слушает
+// server-initiated сообщения; поток живёт с пульсом до разрыва соединения
+// или закрытия сессии DELETE-запросом.
+func (s *Engine) serveStream(writer http.ResponseWriter, request *http.Request) {
+
+	if err := s.ValidateOrigin(request.Header.Get("Origin")); err != nil {
+		writeHTTPError(writer, http.StatusForbidden, NewErrorMessage(nil, ErrorInvalidRequest, "forbidden origin", nil))
+		return
+	}
+	if !WantSSE(request.Header.Get("Accept")) {
+		writeHTTPError(writer, http.StatusBadRequest, NewErrorMessage(nil, ErrorInvalidRequest, "Accept must include text/event-stream", nil))
+		return
+	}
+	if s.Authorize != nil {
+		token := bearerToken(request.Header.Get("Authorization"))
+		if token == "" {
+			writer.Header().Set("WWW-Authenticate", s.wwwAuthenticate())
+			writeHTTPError(writer, http.StatusUnauthorized, NewErrorMessage(nil, ErrorInvalidRequest, "authorization required", nil))
+			return
+		}
+		if authErr := s.Authorize(token); authErr != nil {
+			writer.Header().Set("WWW-Authenticate", s.wwwAuthenticate())
+			writeHTTPError(writer, http.StatusUnauthorized, NewErrorMessage(nil, ErrorInvalidRequest, authErr.Error(), nil))
+			return
+		}
+	}
+	sessionID := request.Header.Get(HeaderSessionID)
+	if sessionID != "" && !s.sessionAlive(sessionID) {
+		writeHTTPError(writer, http.StatusNotFound, NewErrorMessage(nil, ErrorInvalidRequest, "session not found: initialize again", nil))
+		return
+	}
+	var sse *SSEEmitter
+	var err error
+	if sse, err = NewSSEEmitter(writer); err != nil {
+		writeHTTPError(writer, http.StatusInternalServerError, NewErrorMessage(nil, ErrorInternal, err.Error(), nil))
+		return
+	}
+	ctx := request.Context()
+	if sessionID != "" {
+		var cancel context.CancelFunc
+		if ctx, cancel = context.WithCancel(ctx); cancel != nil {
+			defer cancel()
+			s.attachStream(sessionID, cancel)
+		}
+	}
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			_ = sse.Close()
+			return
+		case <-ticker.C:
+			if heartbeatErr := sse.Heartbeat(); heartbeatErr != nil {
+				_ = sse.Close()
+				return
+			}
+		}
+	}
+}
+
+// serveDelete закрывает сессию стандартной рамки: поток событий завершён,
+// идентификатор снят (план Н7.6).
+func (s *Engine) serveDelete(writer http.ResponseWriter, request *http.Request) {
+
+	if err := s.ValidateOrigin(request.Header.Get("Origin")); err != nil {
+		writeHTTPError(writer, http.StatusForbidden, NewErrorMessage(nil, ErrorInvalidRequest, "forbidden origin", nil))
+		return
+	}
+	sessionID := request.Header.Get(HeaderSessionID)
+	if sessionID == "" {
+		writeHTTPError(writer, http.StatusBadRequest, NewErrorMessage(nil, ErrorInvalidRequest, "missing Mcp-Session-Id", nil))
+		return
+	}
+	if !s.closeSession(sessionID) {
+		writeHTTPError(writer, http.StatusNotFound, NewErrorMessage(nil, ErrorInvalidRequest, "session not found", nil))
+		return
+	}
+	writer.WriteHeader(http.StatusOK)
 }
 
 func httpStatusForCode(code int) (status int) {

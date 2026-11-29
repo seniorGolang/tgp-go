@@ -4,17 +4,17 @@ package runtime
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 )
 
-// ParseRequestMeta извлекает обязательные поля _meta из params.
+// ParseRequestMeta извлекает _meta из params: стандартные клиенты работают
+// без _meta (план Н7.6) — пустая мета допустима; свои агенты продолжают
+// слать protocolVersion и capabilities.
 func ParseRequestMeta(params json.RawMessage) (meta RequestMeta, err error) {
 
 	if len(params) == 0 || string(params) == "null" {
-		err = errors.New("params._meta is required")
-		return
+		return meta, nil
 	}
 	var envelope struct {
 		Meta map[string]json.RawMessage `json:"_meta"`
@@ -24,8 +24,7 @@ func ParseRequestMeta(params json.RawMessage) (meta RequestMeta, err error) {
 		return
 	}
 	if len(envelope.Meta) == 0 {
-		err = errors.New("params._meta is required")
-		return
+		return meta, nil
 	}
 	meta.Raw = make(map[string]any, len(envelope.Meta))
 	for key, raw := range envelope.Meta {
@@ -33,23 +32,17 @@ func ParseRequestMeta(params json.RawMessage) (meta RequestMeta, err error) {
 		_ = json.Unmarshal(raw, &value)
 		meta.Raw[key] = value
 	}
-	versionRaw, ok := envelope.Meta[MetaProtocolVersion]
-	if !ok {
-		err = fmt.Errorf("%s is required", MetaProtocolVersion)
-		return
+	if versionRaw, ok := envelope.Meta[MetaProtocolVersion]; ok {
+		if err = json.Unmarshal(versionRaw, &meta.ProtocolVersion); err != nil || meta.ProtocolVersion == "" {
+			err = fmt.Errorf("%s must be a non-empty string", MetaProtocolVersion)
+			return
+		}
 	}
-	if err = json.Unmarshal(versionRaw, &meta.ProtocolVersion); err != nil || meta.ProtocolVersion == "" {
-		err = fmt.Errorf("%s must be a non-empty string", MetaProtocolVersion)
-		return
-	}
-	capsRaw, ok := envelope.Meta[MetaClientCapabilities]
-	if !ok {
-		err = fmt.Errorf("%s is required", MetaClientCapabilities)
-		return
-	}
-	if err = json.Unmarshal(capsRaw, &meta.ClientCapabilities); err != nil {
-		err = fmt.Errorf("decode %s: %w", MetaClientCapabilities, err)
-		return
+	if capsRaw, ok := envelope.Meta[MetaClientCapabilities]; ok {
+		if err = json.Unmarshal(capsRaw, &meta.ClientCapabilities); err != nil {
+			err = fmt.Errorf("decode %s: %w", MetaClientCapabilities, err)
+			return
+		}
 	}
 	if infoRaw, found := envelope.Meta[MetaClientInfo]; found {
 		var info Implementation
@@ -65,7 +58,7 @@ func ParseRequestMeta(params json.RawMessage) (meta RequestMeta, err error) {
 	if tokenRaw, found := envelope.Meta["progressToken"]; found {
 		_ = json.Unmarshal(tokenRaw, &meta.ProgressToken)
 	}
-	return
+	return meta, nil
 }
 
 // InjectParamsMeta добавляет/обновляет _meta в params object.

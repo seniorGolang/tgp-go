@@ -70,7 +70,27 @@ func (g *generator) registerStruct(name string, pkgPath string, method *model.Me
 }
 
 func (g *generator) variableToSchema(variable *model.Variable, pkgPath string, isArgument bool) (schema *types.Schema) {
-	return g.typeRefToSchema(&variable.TypeRef, variable.Annotations, pkgPath, isArgument)
+
+	if variable == nil {
+		return nil
+	}
+
+	desc := descriptionFromVariable(variable)
+	schema = g.typeRefToSchema(&variable.TypeRef, variable.Annotations.Without(tagDesc), pkgPath, isArgument)
+	if schema == nil || desc == "" {
+		return schema
+	}
+	// В OpenAPI 3.0 $ref не допускает соседей — описание переносим в allOf-обёртку.
+	if schema.Ref != "" && schema.Type == "" && len(schema.Enum) == 0 {
+		return &types.Schema{
+			AllOf: []types.Schema{
+				{Ref: schema.Ref},
+				{Description: desc},
+			},
+		}
+	}
+	schema.Description = desc
+	return schema
 }
 
 func (g *generator) typeRefToSchema(typeRef *model.TypeRef, annotations tags.DocTags, pkgPath string, isArgument bool) (schema *types.Schema) {
@@ -289,7 +309,7 @@ func (g *generator) typeRefToSchema(typeRef *model.TypeRef, annotations tags.Doc
 		return g.basicTypeToSchema(typeRef.TypeID, annotations)
 
 	case model.TypeKindStruct:
-		if schema = g.structTypeToSchema(typeInfo, annotations); schema == nil {
+		if schema = g.structTypeToSchema(typeInfo); schema == nil {
 			return
 		}
 		if typeRef.NumberOfPointers > 0 {
@@ -402,7 +422,7 @@ func (g *generator) typeRefToSchema(typeRef *model.TypeRef, annotations tags.Doc
 	return
 }
 
-func (g *generator) structTypeToSchema(typeInfo *model.Type, _varTags tags.DocTags) (schema *types.Schema) {
+func (g *generator) structTypeToSchema(typeInfo *model.Type) (schema *types.Schema) {
 
 	var typeID string
 	for id, typ := range common.SortedPairs(g.project.Types) {
@@ -470,17 +490,7 @@ func (g *generator) structTypeToSchema(typeInfo *model.Type, _varTags tags.DocTa
 
 		fieldSchema := g.variableToSchema(fieldVar, typeInfo.ImportPkgPath, true)
 		if fieldSchema != nil && !fieldSchema.IsEmpty() {
-			fieldDesc := descriptionFromStructField(field)
-			if fieldSchema.Ref != "" && fieldSchema.Type == "" && len(fieldSchema.Enum) == 0 && fieldDesc != "" {
-				properties[jsonName] = types.Schema{
-					AllOf: []types.Schema{
-						{Ref: fieldSchema.Ref},
-						{Description: fieldDesc},
-					},
-				}
-			} else {
-				properties[jsonName] = *fieldSchema
-			}
+			properties[jsonName] = *fieldSchema
 			if isRequiredStructField(field) {
 				required = append(required, jsonName)
 			}

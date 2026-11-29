@@ -452,12 +452,12 @@ func TestRenderExtensions(t *testing.T) {
 			t.Fatalf("server.go missing %q:\n%s", needle, server)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(outDir, "skills.go")); err != nil {
+	if _, err := os.Stat(filepath.Join(outDir, "skillsbundle.go")); err != nil {
 		t.Fatal(err)
 	}
-	skills := readFile(t, filepath.Join(outDir, "skills.go"))
+	skills := readFile(t, filepath.Join(outDir, "skillsbundle.go"))
 	if !strings.Contains(skills, "skill://ops/SKILL.md") {
-		t.Fatalf("skills.go missing skill uri:\n%s", skills)
+		t.Fatalf("skillsbundle.go missing skill uri:\n%s", skills)
 	}
 	catalog := readFile(t, filepath.Join(outDir, "catalog.go"))
 	if !strings.Contains(catalog, "ToolUIMeta") || !strings.Contains(catalog, "ui://chart/view") {

@@ -32,22 +32,37 @@ func TestEncodeMessageRejectsNewline(t *testing.T) {
 	_ = msg
 }
 
-func TestParseRequestMetaRequiresFields(t *testing.T) {
+func TestParseRequestMetaOptionalFields(t *testing.T) {
 
-	_, err := runtime.ParseRequestMeta([]byte(`{}`))
-	if err == nil {
-		t.Fatal("expected missing _meta")
+	// стандартные клиенты: параметры без _meta — пустая мета, не отказ
+	meta, err := runtime.ParseRequestMeta([]byte(`{}`))
+	if err != nil {
+		t.Fatal(err)
 	}
-	_, err = runtime.ParseRequestMeta([]byte(`{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}`))
-	if err == nil {
-		t.Fatal("expected missing clientCapabilities")
+	if meta.ProtocolVersion != "" {
+		t.Fatalf("version=%q, ожидалась пустая", meta.ProtocolVersion)
 	}
-	meta, err := runtime.ParseRequestMeta([]byte(`{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}`))
+	if _, err = runtime.ParseRequestMeta(nil); err != nil {
+		t.Fatal(err)
+	}
+	// _meta только с версией: capabilities необязательны
+	meta, err = runtime.ParseRequestMeta([]byte(`{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if meta.ProtocolVersion != runtime.ProtocolVersion {
 		t.Fatalf("version=%q", meta.ProtocolVersion)
+	}
+	meta, err = runtime.ParseRequestMeta([]byte(`{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if meta.ProtocolVersion != runtime.ProtocolVersion {
+		t.Fatalf("version=%q", meta.ProtocolVersion)
+	}
+	// испорченная версия в _meta сообщается
+	if _, err = runtime.ParseRequestMeta([]byte(`{"_meta":{"io.modelcontextprotocol/protocolVersion":""}}`)); err == nil {
+		t.Fatal("пустая версия в _meta принята")
 	}
 }
 

@@ -46,7 +46,7 @@ func TestStructTypeToSchemaInlinesEmbeddedStruct(t *testing.T) {
 		},
 	})
 
-	if schemaRef := gen.structTypeToSchema(detailType, nil); schemaRef == nil || schemaRef.Ref == "" {
+	if schemaRef := gen.structTypeToSchema(detailType); schemaRef == nil || schemaRef.Ref == "" {
 		t.Fatal("expected schema ref")
 	}
 

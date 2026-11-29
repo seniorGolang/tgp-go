@@ -895,7 +895,7 @@ func (g *generator) errorInfosSchema(errInfos []*model.ErrorInfo) (schema *types
 	var schemas []types.Schema
 	for _, errInfo := range errInfos {
 		if typeInfo := g.errorInfoToType(errInfo); typeInfo != nil {
-			if p := g.structTypeToSchema(typeInfo, nil); p != nil {
+			if p := g.structTypeToSchema(typeInfo); p != nil {
 				schemas = append(schemas, *p)
 			}
 		}

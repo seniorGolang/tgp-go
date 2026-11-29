@@ -24,10 +24,14 @@ const (
 	VersionKindBranch VersionKind = "branch"
 )
 
+type GroupMeta struct {
+	ProjectFile string `yaml:"projectFile"`
+}
+
 type VersionMeta struct {
-	Kind        VersionKind `yaml:"kind"`
-	Updated     string      `yaml:"updated"`
-	ProjectFile string      `yaml:"projectFile"`
+	Kind    VersionKind          `yaml:"kind"`
+	Updated string               `yaml:"updated"`
+	Groups  map[string]GroupMeta `yaml:"groups"`
 }
 
 type ProjectMeta struct {
@@ -84,12 +88,14 @@ func SaveIndex(root string, idx *Index) (err error) {
 	return
 }
 
-// UpsertProject добавляет или обновляет запись проекта и версии в индексе.
-func UpsertProject(_root string, idx *Index, projectKey string, origin string, modulePath string, version string, kind VersionKind) (projectFile string, err error) {
+// UpsertProject добавляет или обновляет запись версии и группы контрактов в индексе.
+func UpsertProject(_root string, idx *Index, projectKey string, origin string, modulePath string, version string, kind VersionKind, group string) (projectFile string, err error) {
 
 	if idx.Projects == nil {
 		idx.Projects = make(map[string]ProjectMeta)
 	}
+
+	groupNorm := NormalizeGroupName(group)
 
 	meta, ok := idx.Projects[projectKey]
 	if !ok {
@@ -104,30 +110,36 @@ func UpsertProject(_root string, idx *Index, projectKey string, origin string, m
 	}
 
 	versionNorm := NormalizeVersionName(version)
-	relPath := filepath.Join(projectKey, string(kind), versionNorm+".astg")
-	meta.Versions[version] = VersionMeta{
-		Kind:        kind,
-		Updated:     time.Now().UTC().Format(time.RFC3339),
-		ProjectFile: relPath,
+	relPath := filepath.Join(projectKey, string(kind), versionNorm, groupNorm+".astg")
+
+	versionMeta := meta.Versions[version]
+	if versionMeta.Groups == nil {
+		versionMeta.Groups = make(map[string]GroupMeta)
 	}
+	versionMeta.Kind = kind
+	versionMeta.Updated = time.Now().UTC().Format(time.RFC3339)
+	versionMeta.Groups[groupNorm] = GroupMeta{ProjectFile: relPath}
+	meta.Versions[version] = versionMeta
 	idx.Projects[projectKey] = meta
 
 	return relPath, nil
 }
 
 // ResolveRef находит в индексе projectKey (после раскрытия алиаса) и версию; если version пустой — берётся последняя по updated.
-func ResolveRef(idx *Index, ref Ref) (projectKey string, projectFile string, err error) {
+func ResolveRef(idx *Index, ref Ref) (projectKey string, version string, versionMeta VersionMeta, err error) {
 
 	projectKey = ResolveAlias(ref.ProjectKey, idx.Aliases)
 	meta, ok := idx.Projects[projectKey]
 	if !ok {
-		return "", "", fmt.Errorf("project not found: %s", ref.ProjectKey)
+		err = fmt.Errorf("project not found: %s", ref.ProjectKey)
+		return
 	}
 	if len(meta.Versions) == 0 {
-		return projectKey, "", fmt.Errorf("project has no versions: %s", projectKey)
+		err = fmt.Errorf("project has no versions: %s", projectKey)
+		return
 	}
 
-	version := ref.Version
+	version = ref.Version
 	if version == "" {
 		var latest string
 		var latestTime time.Time
@@ -139,16 +151,17 @@ func ResolveRef(idx *Index, ref Ref) (projectKey string, projectFile string, err
 			}
 		}
 		if latest == "" {
-			return projectKey, "", fmt.Errorf("no version for project: %s", projectKey)
+			return projectKey, "", VersionMeta{}, fmt.Errorf("no version for project: %s", projectKey)
 		}
 		version = latest
 	}
 
-	vm, ok := meta.Versions[version]
+	versionMeta, ok = meta.Versions[version]
 	if !ok {
-		return projectKey, "", fmt.Errorf("version not found: %s@%s", projectKey, version)
+		err = fmt.Errorf("version not found: %s@%s", projectKey, version)
+		return
 	}
-	return projectKey, vm.ProjectFile, nil
+	return
 }
 
 func OriginFromProject(project *model.Project) (origin string, modulePath string, version string, kind VersionKind) {

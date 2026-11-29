@@ -4,10 +4,14 @@ package runtime
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"maps"
+	"slices"
 	"sort"
+	"sync"
 	"time"
 )
 
@@ -59,6 +63,8 @@ type Engine struct {
 	skills         skillSource
 	tasks          TaskStore
 	resourceMeta   *ProtectedResource
+	sessMu         sync.Mutex
+	sessions       map[string]context.CancelFunc // идентификатор сессии → отмена потока событий
 }
 
 // NewEngine создаёт server с дефолтами.
@@ -66,7 +72,7 @@ func NewEngine(info Implementation) (server *Engine) {
 
 	server = &Engine{
 		Info:        info,
-		Supported:   []string{ProtocolVersion},
+		Supported:   append([]string{}, SupportedProtocolVersions...),
 		TTLMs:       300000,
 		CacheScope:  CacheScopePublic,
 		Path:        "/mcp",
@@ -74,8 +80,11 @@ func NewEngine(info Implementation) (server *Engine) {
 		Cancels:     NewCancelRegistry(),
 		ToolHeaders: map[string]map[string]string{},
 		OriginAllow: map[string]struct{}{},
+		sessions:    map[string]context.CancelFunc{},
 	}
 	server.methods = map[string]func(context.Context, Message, RequestMeta, Emitter) error{
+		"initialize":               server.handleInitialize,
+		"ping":                     server.handlePing,
 		"server/discover":          server.handleDiscover,
 		"tools/list":               server.handleToolsList,
 		"tools/call":               server.handleToolsCall,
@@ -128,7 +137,7 @@ func (s *Engine) Handle(ctx context.Context, msg Message, emitter Emitter) (err 
 	if metaErr != nil {
 		return s.replyError(emitter, msg.ID, InvalidParams(metaErr.Error(), nil))
 	}
-	if meta.ProtocolVersion != ProtocolVersion {
+	if meta.ProtocolVersion != "" && !s.versionSupported(meta.ProtocolVersion) {
 		return s.replyError(emitter, msg.ID, UnsupportedVersion(meta.ProtocolVersion, s.Supported))
 	}
 	handler, ok := s.methods[msg.Method]
@@ -186,6 +195,107 @@ func (s *Engine) handleDiscover(ctx context.Context, msg Message, meta RequestMe
 		Meta:              s.withServerMeta(nil),
 	}
 	return s.replyResult(emitter, msg.ID, result)
+}
+
+// handleInitialize — стандартная рамка протокола (план Н7.6): согласование
+// версии и возможностей. Клиент просит версию — известная возвращается,
+// неизвестная — сервер отвечает своей новейшей.
+func (s *Engine) handleInitialize(ctx context.Context, msg Message, meta RequestMeta, emitter Emitter) (err error) {
+
+	_ = ctx
+	var params struct {
+		ProtocolVersion string             `json:"protocolVersion"`
+		Capabilities    ClientCapabilities `json:"capabilities"`
+		ClientInfo      Implementation     `json:"clientInfo"`
+	}
+	if len(msg.Params) > 0 && string(msg.Params) != "null" {
+		if err = json.Unmarshal(msg.Params, &params); err != nil {
+			return InvalidParams("invalid initialize params", nil)
+		}
+	}
+	version := params.ProtocolVersion
+	if version == "" {
+		version = meta.ProtocolVersion
+	}
+	if version == "" || !s.versionSupported(version) {
+		version = s.latestVersion()
+	}
+	return s.replyResult(emitter, msg.ID, InitializeResult{
+		ProtocolVersion: version,
+		Capabilities:    s.Capabilities,
+		ServerInfo:      s.Info,
+		Instructions:    s.Instructions,
+	})
+}
+
+// handlePing — проверка живости соединения: пустой результат.
+func (s *Engine) handlePing(ctx context.Context, msg Message, meta RequestMeta, emitter Emitter) (err error) {
+
+	_ = ctx
+	_ = meta
+	return s.replyResult(emitter, msg.ID, EmptyResult{ResultType: ResultComplete})
+}
+
+// versionSupported сообщает, что версия протокола принимается сервером.
+func (s *Engine) versionSupported(version string) (ok bool) {
+
+	return slices.Contains(s.Supported, version)
+}
+
+// latestVersion — новейшая версия протокола сервера.
+func (s *Engine) latestVersion() (version string) {
+
+	version = s.Supported[0]
+	return version
+}
+
+// startSession открывает сессию стандартной рамки: случайный идентификатор,
+// поток событий пока не открыт.
+func (s *Engine) startSession() (id string) {
+
+	raw := make([]byte, 16)
+	if _, randErr := rand.Read(raw); randErr != nil {
+		return ""
+	}
+	sessionID := hex.EncodeToString(raw)
+	s.sessMu.Lock()
+	defer s.sessMu.Unlock()
+	s.sessions[sessionID] = nil
+	return sessionID
+}
+
+// sessionAlive сообщает, что сессия открыта.
+func (s *Engine) sessionAlive(sessionID string) (alive bool) {
+
+	s.sessMu.Lock()
+	defer s.sessMu.Unlock()
+	_, alive = s.sessions[sessionID]
+	return alive
+}
+
+// attachStream привязывает отмену потока событий к сессии.
+func (s *Engine) attachStream(sessionID string, cancel context.CancelFunc) {
+
+	s.sessMu.Lock()
+	defer s.sessMu.Unlock()
+	s.sessions[sessionID] = cancel
+}
+
+// closeSession закрывает сессию: поток событий отменяется; сессии нет —
+// false (клиент инициализирует заново).
+func (s *Engine) closeSession(sessionID string) (closed bool) {
+
+	s.sessMu.Lock()
+	defer s.sessMu.Unlock()
+	cancel, alive := s.sessions[sessionID]
+	if !alive {
+		return false
+	}
+	delete(s.sessions, sessionID)
+	if cancel != nil {
+		cancel()
+	}
+	return true
 }
 
 func (s *Engine) handleToolsList(ctx context.Context, msg Message, meta RequestMeta, emitter Emitter) (err error) {

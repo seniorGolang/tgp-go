@@ -156,6 +156,21 @@ func (tags DocTags) Sub(prefix string) (subTags DocTags) {
 	return
 }
 
+// Without возвращает копию тегов без указанных ключей; для пустых тегов — nil.
+func (tags DocTags) Without(keys ...string) (filtered DocTags) {
+
+	if len(tags) == 0 {
+		return nil
+	}
+
+	filtered = make(DocTags, len(tags))
+	maps.Copy(filtered, tags)
+	for _, key := range keys {
+		delete(filtered, key)
+	}
+	return filtered
+}
+
 func (tags DocTags) Set(tagName string, values ...string) {
 	tags[tagName] = strings.Join(values, ",")
 }

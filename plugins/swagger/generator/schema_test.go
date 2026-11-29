@@ -118,7 +118,7 @@ func TestStructTypeToSchemaMarksFieldsRequiredByJSONPresence(t *testing.T) {
 		"Sample": sampleType,
 	}})
 
-	schemaRef := gen.structTypeToSchema(sampleType, nil)
+	schemaRef := gen.structTypeToSchema(sampleType)
 	if schemaRef == nil || schemaRef.Ref == "" {
 		t.Fatal("expected schema ref")
 	}

@@ -17,8 +17,9 @@ import (
 var docContent string
 
 const (
-	optionFromDB       = "from-db"
-	optionAllContracts = "all-contracts"
+	optionFromDB         = "from-db"
+	optionAllContracts   = "all-contracts"
+	optionContractsGroup = "contracts-group"
 )
 
 // AstgDBPlugin реализует pre-плагин: подставляет project из локальной базы контрактов в request.
@@ -71,9 +72,23 @@ func loadFromDB(request data.Storage, root string) (response data.Storage, err e
 		return
 	}
 
-	var projectFile string
-	if _, projectFile, err = cdb.ResolveRef(idx, parsed); err != nil {
+	var versionMeta cdb.VersionMeta
+	if _, _, versionMeta, err = cdb.ResolveRef(idx, parsed); err != nil {
 		err = fmt.Errorf("%s: %w", i18n.Msg("resolve contract ref"), err)
+		return
+	}
+
+	var requestedGroup string
+	requestedGroup, _ = data.Get[string](request, optionContractsGroup)
+
+	var group string
+	if group, err = selectGroup(versionMeta, requestedGroup); err != nil {
+		return
+	}
+
+	var projectFile string
+	if projectFile, err = cdb.ResolveGroup(versionMeta, group); err != nil {
+		err = fmt.Errorf("%s: %w", i18n.Msg("resolve contract group"), err)
 		return
 	}
 
@@ -104,7 +119,7 @@ func loadFromDB(request data.Storage, root string) (response data.Storage, err e
 		return
 	}
 
-	slog.Debug(i18n.Msg("project loaded from contracts db"), slog.String("ref", refStr))
+	slog.Debug(i18n.Msg("project loaded from contracts db"), slog.String("ref", refStr), slog.String("group", group))
 	return
 }
 
@@ -127,7 +142,19 @@ func (p *AstgDBPlugin) Info() (info plugin.Info, err error) {
 				Name:        optionFromDB,
 				Type:        "string",
 				Default:     "",
-				Description: i18n.Msg("Load project from local contracts DB: ref (e.g. project@v1.0.1 or project:Contract1@main) or empty for interactive project selection; contracts are selected interactively unless listed in ref or --contracts"),
+				Description: i18n.Msg("Load project from local contracts DB: ref (e.g. project@v1.0.1 or project:Contract1@main) or empty for interactive project selection; the contracts group is picked via --contracts-group or interactively when the version stores several groups; contracts are selected interactively unless listed in ref, --contracts, or --all-contracts"),
+			},
+			{
+				Name:        optionContractsGroup,
+				Type:        "string",
+				Default:     "",
+				Description: i18n.Msg("Contract group to load from DB (e.g. contracts or contracts.external); a single stored group is picked automatically, multiple groups require this option or interactive selection"),
+			},
+			{
+				Name:        optionAllContracts,
+				Type:        "bool",
+				Default:     false,
+				Description: i18n.Msg("Load full model from DB without interactive contract selection"),
 			},
 		},
 	}

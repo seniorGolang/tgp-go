@@ -40,7 +40,7 @@ func TestSaveIndexRoundTrip(t *testing.T) {
 		Projects: map[string]ProjectMeta{},
 	}
 	var err error
-	if _, err = UpsertProject(root, idx, "proj", "origin", "example.com/app", "main", VersionKindBranch); err != nil {
+	if _, err = UpsertProject(root, idx, "proj", "origin", "example.com/app", "main", VersionKindBranch, "contracts"); err != nil {
 		t.Fatalf("UpsertProject: %v", err)
 	}
 	if err = SaveIndex(root, idx); err != nil {
@@ -55,7 +55,7 @@ func TestSaveIndexRoundTrip(t *testing.T) {
 		t.Fatal("expected proj in index")
 	}
 
-	if _, err = UpsertProject(root, loaded, "proj", "origin", "example.com/app", "feature", VersionKindBranch); err != nil {
+	if _, err = UpsertProject(root, loaded, "proj", "origin", "example.com/app", "feature", VersionKindBranch, "contracts"); err != nil {
 		t.Fatalf("UpsertProject second: %v", err)
 	}
 	if err = SaveIndex(root, loaded); err != nil {

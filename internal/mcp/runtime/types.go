@@ -6,6 +6,8 @@ const (
 	ProtocolVersion = "2026-07-28"
 	JSONRPCVersion  = "2.0"
 
+	HeaderSessionID = "Mcp-Session-Id"
+
 	MetaProtocolVersion     = "io.modelcontextprotocol/protocolVersion"
 	MetaClientInfo          = "io.modelcontextprotocol/clientInfo"
 	MetaClientCapabilities  = "io.modelcontextprotocol/clientCapabilities"
@@ -36,6 +38,15 @@ const (
 	ErrorMissingCapability = -32021
 	ErrorUnsupportedVersion = -32022
 )
+
+// SupportedProtocolVersions — реальные версии протокола, принимаемые
+// сервером: диалект tgp и стандартные релизы рамки (план Н7.6 octoCPG).
+var SupportedProtocolVersions = []string{
+	ProtocolVersion,
+	"2025-06-18",
+	"2025-03-26",
+	"2024-11-05",
+}
 
 // Implementation — имя и версия клиента/сервера.
 type Implementation struct {
@@ -268,4 +279,14 @@ type DiscoverResult struct {
 	TTLMs             int                `json:"ttlMs,omitempty"`
 	CacheScope        string             `json:"cacheScope,omitempty"`
 	Meta              map[string]any     `json:"_meta,omitempty"`
+}
+
+// InitializeResult — ответ initialize стандартной рамки протокола:
+// согласованная версия, возможности и сведения сервера.
+type InitializeResult struct {
+	ProtocolVersion string             `json:"protocolVersion"`
+	Capabilities    ServerCapabilities `json:"capabilities"`
+	ServerInfo      Implementation     `json:"serverInfo"`
+	Instructions    string             `json:"instructions,omitempty"`
+	Meta            map[string]any     `json:"_meta,omitempty"`
 }

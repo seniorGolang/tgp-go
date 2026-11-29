@@ -53,17 +53,18 @@ func (p *AstgHookPlugin) Execute(request data.Storage) (response data.Storage, e
 	if projectKey == "" {
 		return
 	}
+	group := cdb.NormalizeGroupName(project.ContractsDir)
 
 	// Best-effort persist: DB failures are logged and do not fail the hook.
 	root, rootErr := cdb.Root()
 	if rootErr == nil {
 		idx, loadErr := cdb.LoadIndex(root)
 		if loadErr == nil {
-			relPath, upsertErr := cdb.UpsertProject(root, idx, projectKey, origin, modulePath, version, kind)
+			relPath, upsertErr := cdb.UpsertProject(root, idx, projectKey, origin, modulePath, version, kind, group)
 			if upsertErr == nil {
 				if writeErr := cdb.WriteProject(root, relPath, project); writeErr == nil {
 					if saveErr := cdb.SaveIndex(root, idx); saveErr == nil {
-						slog.Debug(i18n.Msg("contract saved to db"), slog.String("ref", projectKey+"@"+version))
+						slog.Debug(i18n.Msg("contract saved to db"), slog.String("ref", projectKey+"@"+version), slog.String("group", group))
 					} else {
 						slog.Debug(i18n.Msg("contracts db save index failed"), slog.String("error", saveErr.Error()))
 					}

@@ -32,7 +32,7 @@ func (r *ClientRenderer) renderStreamHelpers(srcFile *GoFile) {
 
 	jsonPkg := r.getPackageJSON(nil)
 	srcFile.Type().Id("rpcError").Struct(
-		Id("Code").Int().Tag(map[string]string{keyJSON: jsonTagCode}),
+		Id("CodeNum").Int().Tag(map[string]string{keyJSON: jsonTagCode}),
 		Id("Message").String().Tag(map[string]string{keyJSON: jsonTagMessage}),
 		Id("Data").Any().Tag(map[string]string{keyJSON: jsonTagDataOmitempty}),
 	)
@@ -55,6 +55,12 @@ func (r *ClientRenderer) renderStreamHelpers(srcFile *GoFile) {
 	)
 	srcFile.Type().Id("streamEndParams").Struct(
 		Id("ID").Qual(jsonPkg, "RawMessage").Tag(map[string]string{keyJSON: "id"}),
+	)
+	srcFile.Func().Params(Err().Id("rpcError")).Id("Error").Params().Params(Id("msg").String()).Block(
+		Return(Err().Dot("Message")),
+	)
+	srcFile.Func().Params(Err().Id("rpcError")).Id("Code").Params().Params(Id(jsonTagCode).Int()).Block(
+		Return(Err().Dot("CodeNum")),
 	)
 	srcFile.Func().Params(Id("cli").Op("*").Id("Client")).Id("httpURL").
 		Params(Id("path").String(), Id("query").Qual(PackageURL, "Values")).
@@ -360,7 +366,7 @@ func (r *ClientRenderer) wsClientInputMethod(ctx context.Context, contract *mode
 			Var().Id(jsonTagMessage).Id("rpcMessage"),
 			If(Err().Op("=").Id("conn").Dot("ReadJSON").Call(Op("&").Id(jsonTagMessage)).Op(";").Err().Op("!=").Nil()).Block(Return()),
 			If(String().Call(Id(jsonTagMessage).Dot("ID")).Op("!=").String().Call(Id("streamID"))).Block(Continue()),
-			If(Id(jsonTagMessage).Dot("Error").Op("!=").Nil()).Block(Err().Op("=").Qual(PackageFmt, "Errorf").Call(Lit("%d: %s"), Id(jsonTagMessage).Dot("Error").Dot("Code"), Id(jsonTagMessage).Dot("Error").Dot("Message")), Return()),
+			If(Id(jsonTagMessage).Dot("Error").Op("!=").Nil()).Block(Err().Op("=").Id(jsonTagMessage).Dot("Error"), Return()),
 			r.streamFinalResult(ctx, contract, method, jsonTagMessage),
 		)
 	})
@@ -375,7 +381,15 @@ func (r *ClientRenderer) sseClientMethod(ctx context.Context, contract *model.Co
 	jsonPkg := r.getPackageJSON(contract)
 	return Func().Params(Id("cli").Op("*").Id("Client" + contract.Name)).Id(name).
 		Params(r.streamMethodParams(ctx, contract, method, false)).
-		Params(r.funcDefinitionParams(ctx, r.streamClientResults(method))).BlockFunc(func(bg *Group) {
+		ParamsFunc(func(pg *Group) {
+			for _, result := range r.streamClientResults(method) {
+				if r.isErrorResult(result) {
+					pg.Id("status").Op("<-").Chan().String()
+					pg.Id("errs").Op("<-").Chan().Error()
+				}
+				pg.Id(ToLowerCamel(result.Name)).Add(r.fieldTypeFromTypeRef(ctx, &result.TypeRef, true))
+			}
+		}).BlockFunc(func(bg *Group) {
 		bg.Var().Id("params").Qual(jsonPkg, "RawMessage")
 		bg.If(List(Id("params"), Err()).Op("=").Qual(jsonPkg, "Marshal").Call(Id(r.requestStructName(contract, method)).Values(DictFunc(func(d Dict) {
 			for _, arg := range r.argsForExchangeRequest(contract, method) {
@@ -398,9 +412,13 @@ func (r *ClientRenderer) sseClientMethod(ctx context.Context, contract *model.Co
 		bg.If(Id("response").Dot("StatusCode").Op("!=").Qual(PackageHTTP, "StatusOK")).Block(Id("_").Op("=").Id("response").Dot("Body").Dot("Close").Call(), Err().Op("=").Qual(PackageFmt, "Errorf").Call(Lit("SSE request failed: %s"), Id("response").Dot("Status")), Return())
 		bg.Id("items").Op(":=").Make(Chan().Add(r.fieldTypeFromTypeRef(ctx, element, false)), Lit(32))
 		bg.Id(ToLowerCamel(out.Name)).Op("=").Id("items")
+		bg.Id("errCh").Op(":=").Make(Chan().Error(), Lit(1))
+		bg.Id("errs").Op("=").Id("errCh")
+		bg.Id("statusCh").Op(":=").Make(Chan().String(), Lit(8))
+		bg.Id("status").Op("=").Id("statusCh")
 		bg.Go().Func().Params().Block(
 			Id("stop").Op(":=").Make(Chan().Struct()),
-			Defer().Func().Params().Block(Close(Id("stop")), Id("_").Op("=").Id("response").Dot("Body").Dot("Close").Call(), Close(Id("items"))).Call(),
+			Defer().Func().Params().Block(Close(Id("stop")), Id("_").Op("=").Id("response").Dot("Body").Dot("Close").Call(), Close(Id("errCh")), Close(Id("statusCh")), Close(Id("items"))).Call(),
 			Go().Func().Params().Block(
 				Select().Block(
 					Case(Op("<-").Id(_ctx).Dot("Done").Call()).Block(Id("_").Op("=").Id("response").Dot("Body").Dot("Close").Call()),
@@ -411,10 +429,29 @@ func (r *ClientRenderer) sseClientMethod(ctx context.Context, contract *model.Co
 			Id("scanner").Dot("Buffer").Call(Nil(), Id("cli").Dot("maxSSEEventSize")),
 			For(Id("scanner").Dot("Scan").Call()).Block(
 				Id("line").Op(":=").Id("scanner").Dot("Text").Call(),
-				If(Op("!").Qual(PackageStrings, "HasPrefix").Call(Id("line"), Lit("data:"))).Block(Continue()),
+				If(Op("!").Qual(PackageStrings, "HasPrefix").Call(Id("line"), Lit("data:"))).Block(
+					If(Qual(PackageStrings, "HasPrefix").Call(Id("line"), Lit(":"))).Block(
+						Id("comment").Op(":=").Qual(PackageStrings, "TrimSpace").Call(Id("line").Index(Lit(1), Empty())),
+						If(Id("comment").Op("!=").Lit("")).Block(
+							Select().Block(
+								Case(Id("statusCh").Op("<-").Id("comment")),
+								Case(Op("<-").Id(_ctx).Dot("Done").Call()).Block(Return()),
+							),
+						),
+					),
+					Continue(),
+				),
 				Var().Id(jsonTagMessage).Id("rpcMessage"),
 				If(Err().Op(":=").Qual(jsonPkg, "Unmarshal").Call(Index().Byte().Call(Qual(PackageStrings, "TrimSpace").Call(Id("line").Index(Lit(5), Empty()))), Op("&").Id(jsonTagMessage)).Op(";").Err().Op("!=").Nil()).Block(Continue()),
-				If(Id(jsonTagMessage).Dot("Method").Op("!=").Lit(model.JSONRPCStreamMethod)).Block(If(String().Call(Id(jsonTagMessage).Dot("ID")).Op("==").String().Call(Id("streamID"))).Block(Return()), Continue()),
+				If(Id(jsonTagMessage).Dot("Method").Op("!=").Lit(model.JSONRPCStreamMethod)).Block(
+					If(String().Call(Id(jsonTagMessage).Dot("ID")).Op("==").String().Call(Id("streamID"))).Block(
+						If(Id(jsonTagMessage).Dot("Error").Op("!=").Nil()).Block(
+							Id("errCh").Op("<-").Id(jsonTagMessage).Dot("Error"),
+						),
+						Return(),
+					),
+					Continue(),
+				),
 				Var().Id("chunk").Id("rpcStreamChunk"),
 				If(Err().Op(":=").Qual(jsonPkg, "Unmarshal").Call(Id(jsonTagMessage).Dot("Params"), Op("&").Id("chunk")).Op(";").Err().Op("!=").Nil()).Block(Continue()),
 				Var().Id("item").Add(r.fieldTypeFromTypeRef(ctx, element, false)),

@@ -32,6 +32,18 @@ func (r *transportRenderer) fiberFunc() (c Code) {
 		)
 }
 
+func (r *transportRenderer) suppressStartupBanner(app *Statement) Code {
+
+	// v3 dropped Config.DisableStartupMessage; the hook silences the banner for
+	// every Listen on the app, including a raw srv.Fiber().Listen in user code.
+	return app.Dot("Hooks").Call().Dot("OnPreStartupMessage").Call(
+		Func().Params(Id("msg").Op("*").Qual(PackageFiber, "PreStartupMessageData")).Params(Id("err").Error()).Block(
+			Id("msg").Dot("PreventDefault").Op("=").True(),
+			Return(),
+		),
+	)
+}
+
 func (r *transportRenderer) listenFunc() (c Code) {
 
 	return Func().Params(Id("srv").Op("*").Id("Server")).
@@ -39,7 +51,7 @@ func (r *transportRenderer) listenFunc() (c Code) {
 		Params(Id("address").String()).
 		Params(Id("err").Error()).
 		Block(
-			Return(Id("srv").Dot("srvHTTP").Dot("Listen").Call(Id("address"), Qual(PackageFiber, "ListenConfig").Values(Dict{Id("DisableStartupMessage"): True()}))),
+			Return(Id("srv").Dot("srvHTTP").Dot("Listen").Call(Id("address"))),
 		)
 }
 
@@ -165,6 +177,11 @@ func (r *transportRenderer) serverNewFunc() (c Code) {
 					Id("WriteTimeout"):                 Id("defaultWriteTimeout"),
 					Id("ReadBufferSize"):               Id("defaultReadBufferSize"),
 					Id("WriteBufferSize"):              Id("defaultWriteBufferSize"),
+					Id("TrustProxy"):                   True(),
+					Id("TrustProxyConfig"):             Qual(PackageFiber, "TrustProxyConfig").Values(Dict{
+						Id("Private"):  True(),
+						Id("Loopback"): True(),
+					}),
 				})
 			},
 			))
@@ -175,6 +192,7 @@ func (r *transportRenderer) serverNewFunc() (c Code) {
 			)
 			bg.Line()
 			bg.Id("srv").Dot("srvHTTP").Op("=").Qual(PackageFiber, "New").Call(Id("srv").Dot("config"))
+			bg.Add(r.suppressStartupBanner(Id("srv").Dot("srvHTTP")))
 			bg.Id("srv").Dot("srvHTTP").Dot("Use").Call(Func().Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx")).Params(Error()).Block(
 				Id(VarNameFtx).Dot("Locals").Call(Lit("server"), Id("srv")),
 				Return(Id("recoverHandler").Call(Id(VarNameFtx))),

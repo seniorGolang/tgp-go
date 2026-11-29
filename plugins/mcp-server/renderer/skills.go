@@ -45,7 +45,9 @@ func (r *Renderer) renderSkills() (err error) {
 		}
 		group.Return()
 	})
-	return source.Save(filepath.Join(r.outDir, "skills.go"))
+	// имя не совпадает с runtime-файлом skills.go: рендер шёл после WriteRuntime
+	// и затирал каталог (skillSource, SkillCatalog, EnableSkills)
+	return source.Save(filepath.Join(r.outDir, "skillsbundle.go"))
 }
 
 func (r *Renderer) emitSkillAdd(group *Group, bundle skillBundle) {

@@ -58,13 +58,16 @@ jq -r '.contracts[] | .name' .tg/saved.json
 
 ## Stored identity
 
-| Source | Project key | Version |
-|--------|-------------|---------|
-| Git remote | sanitized URL (`host.org.repo`) | tag → else branch → else `default` |
-| Git, no usable remote | module path | same version rule |
-| No Git | module path (`local.` prefix possible) | `default` |
+| Source | Project key | Version | Group |
+|--------|-------------|---------|-------|
+| Git remote | sanitized URL (`host.org.repo`) | tag → else branch → else `default` | contracts dir of the run |
+| Git, no usable remote | module path | same version rule | contracts dir of the run |
+| No Git | module path (`local.` prefix possible) | `default` | contracts dir of the run |
 
-- Same key+version **overwrites** the stored entry
+- The group is the run's contracts dir normalized with `/` → `.` (`contracts`,
+  `contracts.external`); every separately generated contracts package is stored
+  as its own group, and group saves never overwrite other groups
+- Same key+version+group **overwrites** that group's stored entry only
 - Snapshot is always the full project; generator `--contracts` does not shrink the save
 - `--from-db` on the same run → hook **skips** (will not re-save the loaded model)
 

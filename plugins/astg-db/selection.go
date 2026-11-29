@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 
 	"tgp/core"
 	"tgp/core/i18n"
@@ -28,6 +30,44 @@ func selectRef(idx *cdb.Index) (refStr string, err error) {
 	}
 
 	refStr = selected[0]
+	return
+}
+
+// selectGroup выбирает группу контрактов версии: явно заданная через опцию,
+// единственная сохранённая выбирается автоматически, иначе интерактивный выбор.
+func selectGroup(meta cdb.VersionMeta, requested string) (group string, err error) {
+
+	groups := cdb.ListGroups(meta)
+	if len(groups) == 0 {
+		err = fmt.Errorf("%s", i18n.Msg("stored version has no contract groups"))
+		return
+	}
+
+	if requested != "" {
+		group = cdb.NormalizeGroupName(requested)
+		if !slices.Contains(groups, group) {
+			err = fmt.Errorf("%s: %q (%s: %s)", i18n.Msg("unknown contract group"), group, i18n.Msg("available"), strings.Join(groups, ", "))
+			return
+		}
+		return
+	}
+
+	if len(groups) == 1 {
+		group = groups[0]
+		return
+	}
+
+	var selected []string
+	selected, err = core.InteractiveSelect(i18n.Msg("Select contracts group"), groups, false, nil)
+	if err != nil {
+		return
+	}
+	if len(selected) == 0 {
+		err = fmt.Errorf("%s", i18n.Msg("no contract group selected"))
+		return
+	}
+
+	group = selected[0]
 	return
 }
 

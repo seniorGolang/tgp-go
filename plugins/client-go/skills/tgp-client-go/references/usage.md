@@ -52,6 +52,9 @@ Keep domain error decoding in handwritten consumer code; regeneration must not e
 - Client stream: send values through the generated input channel and obtain the final result
 - Bidirectional stream: coordinate both channel directions and cancellation
 - If both WS and SSE are generated, use the `SSE`-suffixed method to force SSE
+- SSE methods also return a `status <-chan string` carrying SSE comments from the
+  server (`connected`, `heartbeat`) — drain it together with the data channel to keep
+  the stream flowing and to observe connection liveness
 
 Connection-scoped WS headers are established during dial. SSE metadata belongs to its HTTP request.
 

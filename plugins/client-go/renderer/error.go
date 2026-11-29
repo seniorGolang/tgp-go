@@ -50,6 +50,7 @@ func (r *ClientRenderer) RenderClientError() (err error) {
 
 	if r.HasJSONRPC() {
 		srcFile.Line().Add(r.errorJSONRPCErrorMethod()).Line()
+		srcFile.Line().Add(r.errorJSONRPCCodeMethod()).Line()
 	}
 
 	if r.HasHTTP() {
@@ -100,7 +101,7 @@ func (r *ClientRenderer) RenderClientError() (err error) {
 func (r *ClientRenderer) errorJSONRPCType() (c Code) {
 
 	return Type().Id("errorJSONRPC").Struct(
-		Id("Code").Int().Tag(map[string]string{keyJSON: jsonTagCode}),
+		Id("CodeNum").Int().Tag(map[string]string{keyJSON: jsonTagCode}),
 		Id("Message").String().Tag(map[string]string{keyJSON: jsonTagMessage}),
 		Id("Data").Any().Tag(map[string]string{keyJSON: jsonTagDataOmitempty}),
 	)
@@ -110,5 +111,12 @@ func (r *ClientRenderer) errorJSONRPCErrorMethod() (c Code) {
 
 	return Func().Params(Err().Id("errorJSONRPC")).Id("Error").Params().Params(String()).Block(
 		Return(Err().Dot("Message")),
+	)
+}
+
+func (r *ClientRenderer) errorJSONRPCCodeMethod() (c Code) {
+
+	return Func().Params(Err().Id("errorJSONRPC")).Id("Code").Params().Params(Id(jsonTagCode).Int()).Block(
+		Return(Err().Dot("CodeNum")),
 	)
 }

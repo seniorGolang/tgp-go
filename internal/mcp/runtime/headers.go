@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -94,19 +95,21 @@ func ExtractBodyHeaderValues(msg Message) (values HeaderValues, err error) {
 	return
 }
 
-// ValidateRequestHeaders сверяет обязательные MCP headers с body.
+// ValidateRequestHeaders сверяет служебные MCP headers с body, если клиент
+// их прислал (план Н7.6 octoCPG): стандартные клиенты работают без них —
+// отсутствие заголовков не отказ; свои агенты продолжают слать, и для них
+// сверка сохраняется.
 func ValidateRequestHeaders(headers http.Header, msg Message, meta RequestMeta, paramHeaders map[string]string) (err error) {
 
 	versionHeader := strings.TrimSpace(headers.Get(HeaderProtocolVersion))
-	if versionHeader == "" {
-		return HeaderMismatch("missing MCP-Protocol-Version header")
-	}
-	if versionHeader != meta.ProtocolVersion {
-		return HeaderMismatch("MCP-Protocol-Version does not match params._meta protocolVersion")
+	if versionHeader != "" && versionHeader != meta.ProtocolVersion {
+		if meta.ProtocolVersion != "" || !supportedVersion(versionHeader) {
+			return HeaderMismatch("MCP-Protocol-Version does not match params._meta protocolVersion")
+		}
 	}
 	methodHeader := strings.TrimSpace(headers.Get(HeaderMethod))
 	if methodHeader == "" {
-		return HeaderMismatch("missing Mcp-Method header")
+		return nil
 	}
 	if methodHeader != msg.Method {
 		return HeaderMismatch("Mcp-Method does not match body method")
@@ -150,6 +153,12 @@ func ValidateRequestHeaders(headers http.Header, msg Message, meta RequestMeta, 
 		}
 	}
 	return nil
+}
+
+// supportedVersion сообщает, что версия протокола входит в принимаемый набор.
+func supportedVersion(version string) (ok bool) {
+
+	return slices.Contains(SupportedProtocolVersions, version)
 }
 
 // ParamHeadersFromArguments извлекает значения для Mcp-Param-* из arguments по schema x-mcp-header.

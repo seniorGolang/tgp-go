@@ -26,7 +26,8 @@ Use an explicit `name@version` for reproducible scripts/CI. A bare project name
 selects the latest index entry and is **not** a stable release pin.
 
 Project key is whatever `astg-hook` stored (sanitized git remote, else module path) —
-see [references/refs.md](references/refs.md).
+see [references/refs.md](references/refs.md). Contract groups are not part of the
+ref: pick one with `--contracts-group` (see below).
 
 ## Workflow
 
@@ -41,6 +42,7 @@ tg astg json --from-db name@version -o .tg/db.json
 
 ```bash
 tg server -o transport --from-db name@version
+tg server -o transport --from-db name@version --contracts-group contracts.external
 tg client go --out ./client --from-db name@version
 tg client ts --out ./client-ts --from-db name@version
 tg swagger --out ./openapi/openapi.yaml --from-db name@version
@@ -54,6 +56,10 @@ tg kafka sub go --out internal/subscriber/kafka --from-db name@version
 ## Selection semantics
 
 - Empty `--from-db` selects project/version interactively.
+- The contract group is picked by `--contracts-group` (accepts the raw package
+  path too, e.g. `contracts/external`); a single stored group is selected
+  automatically, several groups without the option prompt interactively — in
+  non-interactive environments pass the option explicitly.
 - Contracts embedded in the ref filter the loaded DB model immediately.
 - `--contracts` suppresses DB interactive selection; command-level filtering belongs
   to the target command — not identical to contracts embedded in the ref.
@@ -64,6 +70,7 @@ tg kafka sub go --out internal/subscriber/kafka --from-db name@version
 
 - Empty DB / cancelled choice — persist a source model first or supply a valid ref
 - Unknown project/version — interactive list; check hook-derived key/version
+- Unknown contract group — the error lists available groups; pass `--contracts-group` (raw `contracts/external` and normalized `contracts.external` are equivalent)
 - Expected contract missing — unfiltered saved model, then ref contracts / `--contracts`
 - Local sources used instead — confirm `--from-db` reached the pipeline
 - DB model ignored — another plugin already supplied `project`

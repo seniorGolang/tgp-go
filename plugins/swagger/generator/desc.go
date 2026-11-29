@@ -63,14 +63,6 @@ func descriptionFromType(typ *model.Type) (out string) {
 	return descriptionFromDocsAndTags(typ.Docs, parsed)
 }
 
-func descriptionFromStructField(field *model.StructField) (out string) {
-
-	if field == nil {
-		return ""
-	}
-	return descriptionFromDocsAndTags(field.Docs, field.Annotations)
-}
-
 func descriptionFromProject(project *model.Project) (out string) {
 
 	if project == nil {

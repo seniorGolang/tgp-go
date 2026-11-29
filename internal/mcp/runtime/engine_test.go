@@ -157,3 +157,123 @@ func TestOriginRejectedWithoutAllowlist(t *testing.T) {
 		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
+
+func initializeBody(version string) []byte {
+
+	return []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"` + version + `","capabilities":{},"clientInfo":{"name":"standard","version":"1.0"}}}`)
+}
+
+// TestInitializeNegotiatesVersion — стандартная рамка: клиент без _meta
+// получает версию, которую просил; неизвестная версия — ответ новейшей
+// версией сервера; сессия открывается заголовком Mcp-Session-Id.
+func TestInitializeNegotiatesVersion(t *testing.T) {
+
+	server := runtime.NewEngine(runtime.Implementation{Name: "demo", Version: "1.0.0"})
+	server.EnsureCapabilities(false)
+	handler := server.Handler()
+
+	req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(initializeBody("2025-06-18")))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"protocolVersion":"2025-06-18"`) {
+		t.Fatalf("body=%s", rec.Body.String())
+	}
+	if rec.Header().Get("Mcp-Session-Id") == "" {
+		t.Fatal("сессия не открыта: нет заголовка Mcp-Session-Id")
+	}
+
+	unknown := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(initializeBody("1999-09-09")))
+	unknown.Header.Set("Content-Type", "application/json")
+	unknown.Header.Set("Accept", "application/json, text/event-stream")
+	unknownRec := httptest.NewRecorder()
+	handler.ServeHTTP(unknownRec, unknown)
+	if !strings.Contains(unknownRec.Body.String(), `"protocolVersion":"`+runtime.ProtocolVersion+`"`) {
+		t.Fatalf("неизвестная версия не заменена новейшей: %s", unknownRec.Body.String())
+	}
+}
+
+// TestStandardClientNoHeaders — стандартный клиент без служебных заголовков
+// и без _meta работает: tools/list отвечает (план Н7.6).
+func TestStandardClientNoHeaders(t *testing.T) {
+
+	server := runtime.NewEngine(runtime.Implementation{Name: "demo", Version: "1.0.0"})
+	server.Tools = []runtime.Tool{{Name: "demo", InputSchema: runtime.JSONSchema{Type: "object"}}}
+	server.EnsureCapabilities(false)
+	body := []byte(`{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}`)
+	req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	rec := httptest.NewRecorder()
+	server.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"demo"`) {
+		t.Fatalf("body=%s", rec.Body.String())
+	}
+}
+
+// TestPingRepliesEmpty — ping отвечает пустым результатом.
+func TestPingRepliesEmpty(t *testing.T) {
+
+	server := runtime.NewEngine(runtime.Implementation{Name: "demo", Version: "1.0.0"})
+	body := []byte(`{"jsonrpc":"2.0","id":3,"method":"ping"}`)
+	req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	rec := httptest.NewRecorder()
+	server.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+// TestDeleteClosesSession — DELETE закрывает сессию: повторный POST с тем же
+// идентификатором даёт 404, поток GET завершён.
+func TestDeleteClosesSession(t *testing.T) {
+
+	server := runtime.NewEngine(runtime.Implementation{Name: "demo", Version: "1.0.0"})
+	server.EnsureCapabilities(false)
+	handler := server.Handler()
+
+	req := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(initializeBody("2025-06-18")))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	sessionID := rec.Header().Get("Mcp-Session-Id")
+	if sessionID == "" {
+		t.Fatal("сессия не открыта")
+	}
+
+	del := httptest.NewRequest(http.MethodDelete, "/mcp", nil)
+	del.Header.Set("Mcp-Session-Id", sessionID)
+	delRec := httptest.NewRecorder()
+	handler.ServeHTTP(delRec, del)
+	if delRec.Code != http.StatusOK {
+		t.Fatalf("status=%d", delRec.Code)
+	}
+
+	again := httptest.NewRequest(http.MethodPost, "/mcp", bytes.NewReader(initializeBody("2025-06-18")))
+	again.Header.Set("Content-Type", "application/json")
+	again.Header.Set("Accept", "application/json, text/event-stream")
+	again.Header.Set("Mcp-Session-Id", sessionID)
+	againRec := httptest.NewRecorder()
+	handler.ServeHTTP(againRec, again)
+	if againRec.Code != http.StatusNotFound {
+		t.Fatalf("закрытая сессия жива: status=%d", againRec.Code)
+	}
+
+	unknown := httptest.NewRequest(http.MethodDelete, "/mcp", nil)
+	unknown.Header.Set("Mcp-Session-Id", "missing")
+	unknownRec := httptest.NewRecorder()
+	handler.ServeHTTP(unknownRec, unknown)
+	if unknownRec.Code != http.StatusNotFound {
+		t.Fatalf("неизвестная сессия: status=%d", unknownRec.Code)
+	}
+}

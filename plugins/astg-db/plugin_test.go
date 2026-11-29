@@ -4,10 +4,12 @@ import (
 	"errors"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"tgp/core"
 	"tgp/core/data"
+	"tgp/core/i18n"
 	"tgp/internal/cdb"
 	"tgp/internal/model"
 )
@@ -64,6 +66,38 @@ func TestExecuteNoop(t *testing.T) {
 	})
 }
 
+func TestInfo(t *testing.T) {
+
+	t.Parallel()
+
+	plugin := &AstgDBPlugin{}
+	info, err := plugin.Info()
+	if err != nil {
+		t.Fatalf("Info: %v", err)
+	}
+	if info.Name != "astg-db" {
+		t.Fatalf("name: got %q want astg-db", info.Name)
+	}
+	if len(info.Options) != 3 {
+		t.Fatalf("options: got %d want 3", len(info.Options))
+	}
+	fromDB := info.Options[0]
+	if fromDB.Name != optionFromDB || fromDB.Type != "string" {
+		t.Fatalf("option[0]: got %s/%s want %s/string", fromDB.Name, fromDB.Type, optionFromDB)
+	}
+	contractsGroup := info.Options[1]
+	if contractsGroup.Name != optionContractsGroup || contractsGroup.Type != "string" {
+		t.Fatalf("option[1]: got %s/%s want %s/string", contractsGroup.Name, contractsGroup.Type, optionContractsGroup)
+	}
+	allContracts := info.Options[2]
+	if allContracts.Name != optionAllContracts || allContracts.Type != "bool" {
+		t.Fatalf("option[2]: got %s/%s want %s/bool", allContracts.Name, allContracts.Type, optionAllContracts)
+	}
+	if enabled, ok := allContracts.Default.(bool); !ok || enabled {
+		t.Fatalf("all-contracts default: got %v want false", allContracts.Default)
+	}
+}
+
 func TestLoadFromDB(t *testing.T) {
 
 	// Не параллелим: stub InteractiveSelect меняет пакетную переменную core.InteractiveSelect.
@@ -81,7 +115,7 @@ func TestLoadFromDB(t *testing.T) {
 			{Name: "Gamma", ID: "gamma"},
 		},
 	}
-	seedContractsDB(t, root, projectKey, version, project)
+	seedContractsDB(t, root, projectKey, version, "contracts", project)
 
 	t.Run("ref without contracts selects interactively", func(t *testing.T) {
 		restore := stubInteractiveSelect(t, func(prompt string, options []string, multiSelect bool, _ []string) ([]string, error) {
@@ -213,6 +247,33 @@ func TestLoadFromDB(t *testing.T) {
 		assertContractNames(t, response, "Alpha", "Beta", "Gamma")
 	})
 
+	t.Run("all-contracts false keeps interactive select", func(t *testing.T) {
+		restore := stubInteractiveSelect(t, func(_ string, options []string, multiSelect bool, defaultOptions []string) ([]string, error) {
+			if !multiSelect {
+				t.Fatalf("expected multi-select for contracts")
+			}
+			if !slices.Equal(defaultOptions, options) {
+				t.Fatalf("defaults: got %v want %v", defaultOptions, options)
+			}
+			return options, nil
+		})
+		defer restore()
+
+		request := data.NewStorage()
+		if err := request.Set(optionFromDB, projectKey+"@"+version); err != nil {
+			t.Fatalf("Set from-db: %v", err)
+		}
+		if err := request.Set(optionAllContracts, false); err != nil {
+			t.Fatalf("Set all-contracts: %v", err)
+		}
+
+		response, err := loadFromDB(request, root)
+		if err != nil {
+			t.Fatalf("loadFromDB: %v", err)
+		}
+		assertContractNames(t, response, "Alpha", "Beta", "Gamma")
+	})
+
 	t.Run("empty contracts selection fails", func(t *testing.T) {
 		restore := stubInteractiveSelect(t, func(string, []string, bool, []string) ([]string, error) {
 			return []string{}, nil
@@ -272,19 +333,217 @@ func TestLoadFromDB(t *testing.T) {
 	})
 }
 
-func seedContractsDB(t *testing.T, root string, projectKey string, version string, project *model.Project) {
+func TestLoadFromDBGroups(t *testing.T) {
+
+	// Не параллелим: stub InteractiveSelect меняет пакетную переменную core.InteractiveSelect.
+	const (
+		projectKey = "example.com.app"
+		version    = "release-stage"
+	)
+
+	root := t.TempDir()
+	rootProject := &model.Project{
+		ModulePath: "example.com/app",
+		Contracts: []*model.Contract{
+			{Name: "Alpha", ID: "alpha"},
+			{Name: "Beta", ID: "beta"},
+		},
+	}
+	externalProject := &model.Project{
+		ModulePath:   "example.com/app",
+		ContractsDir: "contracts/external",
+		Contracts: []*model.Contract{
+			{Name: "External", ID: "example.com/app/contracts/external:External"},
+		},
+	}
+	seedContractsDB(t, root, projectKey, version, "contracts", rootProject)
+	seedContractsDB(t, root, projectKey, version, "contracts/external", externalProject)
+
+	t.Run("option loads requested group", func(t *testing.T) {
+		restore := stubInteractiveSelect(t, func(string, []string, bool, []string) ([]string, error) {
+			t.Fatal("InteractiveSelect must not be called")
+			return nil, nil
+		})
+		defer restore()
+
+		request := data.NewStorage()
+		if err := request.Set(optionFromDB, projectKey+"@"+version); err != nil {
+			t.Fatalf("Set from-db: %v", err)
+		}
+		if err := request.Set(optionContractsGroup, "contracts.external"); err != nil {
+			t.Fatalf("Set contracts-group: %v", err)
+		}
+		if err := request.Set(optionAllContracts, true); err != nil {
+			t.Fatalf("Set all-contracts: %v", err)
+		}
+
+		response, err := loadFromDB(request, root)
+		if err != nil {
+			t.Fatalf("loadFromDB: %v", err)
+		}
+		assertContractNames(t, response, "External")
+	})
+
+	t.Run("raw dir path normalizes to stored group", func(t *testing.T) {
+		restore := stubInteractiveSelect(t, func(string, []string, bool, []string) ([]string, error) {
+			t.Fatal("InteractiveSelect must not be called")
+			return nil, nil
+		})
+		defer restore()
+
+		request := data.NewStorage()
+		if err := request.Set(optionFromDB, projectKey+"@"+version); err != nil {
+			t.Fatalf("Set from-db: %v", err)
+		}
+		if err := request.Set(optionContractsGroup, "contracts/external"); err != nil {
+			t.Fatalf("Set contracts-group: %v", err)
+		}
+		if err := request.Set(optionAllContracts, true); err != nil {
+			t.Fatalf("Set all-contracts: %v", err)
+		}
+
+		response, err := loadFromDB(request, root)
+		if err != nil {
+			t.Fatalf("loadFromDB: %v", err)
+		}
+		assertContractNames(t, response, "External")
+	})
+
+	t.Run("unknown group fails listing available", func(t *testing.T) {
+		request := data.NewStorage()
+		if err := request.Set(optionFromDB, projectKey+"@"+version); err != nil {
+			t.Fatalf("Set from-db: %v", err)
+		}
+		if err := request.Set(optionContractsGroup, "missing"); err != nil {
+			t.Fatalf("Set contracts-group: %v", err)
+		}
+
+		_, err := loadFromDB(request, root)
+		if err == nil {
+			t.Fatal("expected error")
+		}
+		if !strings.Contains(err.Error(), "contracts.external") {
+			t.Fatalf("error must list available groups, got: %v", err)
+		}
+	})
+
+	t.Run("single group auto-selects without prompt", func(t *testing.T) {
+		singleRoot := t.TempDir()
+		seedContractsDB(t, singleRoot, projectKey, version, "contracts", rootProject)
+
+		restore := stubInteractiveSelect(t, func(string, []string, bool, []string) ([]string, error) {
+			t.Fatal("InteractiveSelect must not be called for a single group")
+			return nil, nil
+		})
+		defer restore()
+
+		request := data.NewStorage()
+		if err := request.Set(optionFromDB, projectKey+"@"+version); err != nil {
+			t.Fatalf("Set from-db: %v", err)
+		}
+		if err := request.Set(optionAllContracts, true); err != nil {
+			t.Fatalf("Set all-contracts: %v", err)
+		}
+
+		response, err := loadFromDB(request, singleRoot)
+		if err != nil {
+			t.Fatalf("loadFromDB: %v", err)
+		}
+		assertContractNames(t, response, "Alpha", "Beta")
+	})
+
+	t.Run("multiple groups select interactively", func(t *testing.T) {
+		restore := stubInteractiveSelect(t, func(prompt string, options []string, multiSelect bool, _ []string) ([]string, error) {
+			if multiSelect {
+				t.Fatalf("group select must be single, prompt=%q", prompt)
+			}
+			if prompt != i18n.Msg("Select contracts group") {
+				t.Fatalf("prompt: got %q", prompt)
+			}
+			if !slices.Equal(options, []string{"contracts", "contracts.external"}) {
+				t.Fatalf("options: got %v", options)
+			}
+			return []string{"contracts.external"}, nil
+		})
+		defer restore()
+
+		request := data.NewStorage()
+		if err := request.Set(optionFromDB, projectKey+"@"+version); err != nil {
+			t.Fatalf("Set from-db: %v", err)
+		}
+		if err := request.Set(optionAllContracts, true); err != nil {
+			t.Fatalf("Set all-contracts: %v", err)
+		}
+
+		response, err := loadFromDB(request, root)
+		if err != nil {
+			t.Fatalf("loadFromDB: %v", err)
+		}
+		assertContractNames(t, response, "External")
+	})
+
+	t.Run("cancelled group selection fails", func(t *testing.T) {
+		restore := stubInteractiveSelect(t, func(string, []string, bool, []string) ([]string, error) {
+			return nil, errors.New("cancelled")
+		})
+		defer restore()
+
+		request := data.NewStorage()
+		if err := request.Set(optionFromDB, projectKey+"@"+version); err != nil {
+			t.Fatalf("Set from-db: %v", err)
+		}
+		if err := request.Set(optionAllContracts, true); err != nil {
+			t.Fatalf("Set all-contracts: %v", err)
+		}
+
+		_, err := loadFromDB(request, root)
+		if err == nil {
+			t.Fatal("expected error")
+		}
+	})
+
+	t.Run("version without groups fails", func(t *testing.T) {
+		legacyRoot := t.TempDir()
+		idx := &cdb.Index{
+			Version:  1,
+			Aliases:  map[string]string{},
+			Projects: map[string]cdb.ProjectMeta{},
+		}
+		idx.Projects[projectKey] = cdb.ProjectMeta{
+			Origin:     projectKey,
+			ModulePath: "example.com/app",
+			Versions: map[string]cdb.VersionMeta{
+				version: {Kind: cdb.VersionKindBranch, Updated: "2026-01-01T00:00:00Z"},
+			},
+		}
+		if err := cdb.SaveIndex(legacyRoot, idx); err != nil {
+			t.Fatalf("SaveIndex: %v", err)
+		}
+
+		request := data.NewStorage()
+		if err := request.Set(optionFromDB, projectKey+"@"+version); err != nil {
+			t.Fatalf("Set from-db: %v", err)
+		}
+
+		_, err := loadFromDB(request, legacyRoot)
+		if err == nil {
+			t.Fatal("expected error for version without groups")
+		}
+	})
+}
+
+func seedContractsDB(t *testing.T, root string, projectKey string, version string, group string, project *model.Project) {
 
 	t.Helper()
 
-	idx := &cdb.Index{
-		Version:  1,
-		Aliases:  map[string]string{},
-		Projects: map[string]cdb.ProjectMeta{},
+	idx, err := cdb.LoadIndex(root)
+	if err != nil {
+		t.Fatalf("LoadIndex: %v", err)
 	}
 
-	projectFile, err := cdb.UpsertProject(root, idx, projectKey, projectKey, project.ModulePath, version, cdb.VersionKindBranch)
-	if err != nil {
-		t.Fatalf("UpsertProject: %v", err)
+	projectFile, upsertErr := cdb.UpsertProject(root, idx, projectKey, projectKey, project.ModulePath, version, cdb.VersionKindBranch, group)
+	if upsertErr != nil {
+		t.Fatalf("UpsertProject: %v", upsertErr)
 	}
 	if err = cdb.SaveIndex(root, idx); err != nil {
 		t.Fatalf("SaveIndex: %v", err)

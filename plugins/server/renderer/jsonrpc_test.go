@@ -170,8 +170,8 @@ func TestRenderTransportJsonRPC_SnapshotsOverlayWithoutGetter(t *testing.T) {
 	if !strings.Contains(source, "err = dual.ExternalError()") {
 		t.Fatalf("paired errors must be swapped to their external form:\n%s", source)
 	}
-	if !strings.Contains(source, "marked.WireInternal()") {
-		t.Fatalf("unpaired WireInternal-marked errors must be masked to internalError:\n%s", source)
+	if strings.Contains(source, "WireInternal") {
+		t.Fatalf("wireInternal flag is removed: error separation is wireExternal + withErrorCode only:\n%s", source)
 	}
 	if !strings.Contains(source, "code = coder.Code()") {
 		t.Fatalf("wire code must be overridable by the carried error's Code():\n%s", source)

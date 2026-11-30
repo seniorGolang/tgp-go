@@ -33,8 +33,7 @@ Targets: `agents` (`~/.agents/skills`, дефолт), `claude`, `cursor`, `codex
 
 ## Миграция с набора `tgp-*` (до объединения в один скил)
 
-Единый скил — `tgp` (ставится с пакетом `astg`). Старые имена
-(`tgp-contracts`, `tgp-server`, `tgp-client-go`, `tgp-client-ts`, `tgp-swagger`,
+Единый скил — `tgp` (ставится с пакетом `astg`). Старые имена (`tgp-contracts`, `tgp-server`, `tgp-client-go`, `tgp-client-ts`, `tgp-swagger`,
 `tgp-kafka-pub-go`, `tgp-kafka-sub-go`, `tgp-mcp-server`, `tgp-astg-db`,
 `tgp-astg-hook`, `tgp-astg-json`, `tgp-init-go`, `tgp-pipeline`) при обновлении
 удаляет post_install-скрипт пакета astg автоматически.

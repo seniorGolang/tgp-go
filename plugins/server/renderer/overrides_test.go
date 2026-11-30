@@ -31,7 +31,7 @@ func TestRenderHTTP_HandlerAnnotationCallsFunction(t *testing.T) {
 	if strings.Contains(source, "PingHandler, (") {
 		t.Fatalf("handler must be invoked, not returned as separate value:\n%s", source)
 	}
-	if !strings.Contains(source, "fiberhooks.PingHandler(ftx, http.base)") {
+	if !strings.Contains(source, "fiberhooks.PingHandler(ftx, http.svc)") {
 		t.Fatalf("expected PingHandler call, got:\n%s", source)
 	}
 }
@@ -55,7 +55,7 @@ func TestRenderREST_HttpResponseAnnotationCallsFunction(t *testing.T) {
 	if strings.Contains(source, "EchoResponseHandler, (") {
 		t.Fatalf("http-response must be invoked, not returned as separate value:\n%s", source)
 	}
-	if !strings.Contains(source, "fiberhooks.EchoResponseHandler(ftx, http.base, request.Text)") {
+	if !strings.Contains(source, "fiberhooks.EchoResponseHandler(ftx, http.svc, request.Text)") {
 		t.Fatalf("expected EchoResponseHandler call, got:\n%s", source)
 	}
 	if strings.Contains(source, "func (http *httpOverrides) customEcho(") {

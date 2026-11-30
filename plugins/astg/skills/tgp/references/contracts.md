@@ -24,82 +24,79 @@
   `// @tg http-path=` `` `/api/v1/users/:id` ``. Без кавычек значение обрывается
   на первом пробеле.
 - Повтор ключа мержится через `,`; аннотация без `=значение` — булев флаг.
-- Подстановка текста: `file:путь` или `file:путь#Заголовок` — любой аннотации
-  (длинные `desc`/`summary`, MCP `mcp-instructions`).
+- Подстановка текста: `file:путь` или `file:путь#Заголовок` — любой аннотации (длинные `desc`/`summary`, MCP `mcp-instructions`).
 
 ## Уровни и приоритет
 
 Уровни: пакет → интерфейс → метод → поле/параметр.
-Приоритет (выше перекрывает ниже): **поле/параметр → sub-аннотация метода
-(`<имя>.<ключ>`) → метод → интерфейс → пакет**.
+Приоритет (выше перекрывает ниже): **поле/параметр → sub-аннотация метода (`<имя>.<ключ>`) → метод → интерфейс → пакет**.
 Наследование в JSON-модели физически не дублируется — каскад вычисляют генераторы.
 
 ## Уровень пакета
 
-| Аннотация | Значения / дефолт |
-|---|---|
-| `log`, `trace`, `metrics` | флаги наблюдаемости |
-| `http-prefix=<префикс>` | префикс URL |
-| `packageJSON=<пакет>` | JSON-кодек (дефолт `encoding/json`) |
-| `uuidPackage=<пакет>` | UUID-пакет (дефолт `github.com/google/uuid`) |
-| `title=<заголовок>` | OpenAPI `info.title` / serverInfo |
-| `version=<версия>` | дефолт `1.0.0` |
-| `desc=<описание>` | OpenAPI `info.description` |
-| `swaggerTags=<тег1,тег2>` | теги OpenAPI |
-| `tagDesc.<тег>=<описание>` | описание тега OpenAPI (на интерфейсе) |
-| `security=<схемы>` | app2app без URL: `http:bearer[:JWT][\|jwks=/path/:sub/…]`, `apiKey:<in>:<name>`, `oauth2:tokenExchange`, `oauth2:clientCredentials[:jwt-bearer]`; форма `openId` отклоняется |
-| `servers=<адрес>;<имя>` | список через `\|`: ``servers=`https://api.example.com;Prod\|https://staging.example.com;Staging` `` |
-| `author=`, `npmName=`, `npmRegistry=`, `npmPrivate=`, `license=` | NPM-мета для TS-клиента |
+| Аннотация                                                        | Значения / дефолт                                                                                                                                                            |
+|------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `log`, `trace`, `metrics`                                        | флаги наблюдаемости                                                                                                                                                          |
+| `http-prefix=<префикс>`                                          | префикс URL                                                                                                                                                                  |
+| `packageJSON=<пакет>`                                            | JSON-кодек (дефолт `encoding/json`)                                                                                                                                          |
+| `uuidPackage=<пакет>`                                            | UUID-пакет (дефолт `github.com/google/uuid`)                                                                                                                                 |
+| `title=<заголовок>`                                              | OpenAPI `info.title` / serverInfo                                                                                                                                            |
+| `version=<версия>`                                               | дефолт `1.0.0`                                                                                                                                                               |
+| `desc=<описание>`                                                | OpenAPI `info.description`                                                                                                                                                   |
+| `swaggerTags=<тег1,тег2>`                                        | теги OpenAPI                                                                                                                                                                 |
+| `tagDesc.<тег>=<описание>`                                       | описание тега OpenAPI (на интерфейсе)                                                                                                                                        |
+| `security=<схемы>`                                               | app2app без URL: `http:bearer[:JWT][\|jwks=/path/:sub/…]`, `apiKey:<in>:<name>`, `oauth2:tokenExchange`, `oauth2:clientCredentials[:jwt-bearer]`; форма `openId` отклоняется |
+| `servers=<адрес>;<имя>`                                          | список через `\|`: ``servers=`https://api.example.com;Prod\|https://staging.example.com;Staging` ``                                                                          |
+| `author=`, `npmName=`, `npmRegistry=`, `npmPrivate=`, `license=` | NPM-мета для TS-клиента                                                                                                                                                      |
 
 ## Уровень интерфейса
 
-| Аннотация | Роль |
-|---|---|
-| `http-server` | REST |
-| `jsonRPC-server` | JSON-RPC 2.0 + batch |
-| `ws-server` | WebSocket stream |
-| `sse-server` | SSE (только server-stream) |
-| `kafka` | Kafka-контракт (отдельный, только этот флаг из транспортных) |
-| `mcp-server` | MCP-контракт (отдельный; детали — references/mcp.md) |
-| `log` / `trace` / `metrics`, `http-prefix`, `swaggerTags`, `desc` | общие |
-| `tagOmitemptyAll` | `omitempty` на все поля exchange |
-| legacy `kafka-consumer` / `kafka-publisher` | **отклоняются** валидатором |
+| Аннотация                                                         | Роль                                                         |
+|-------------------------------------------------------------------|--------------------------------------------------------------|
+| `http-server`                                                     | REST                                                         |
+| `jsonRPC-server`                                                  | JSON-RPC 2.0 + batch                                         |
+| `ws-server`                                                       | WebSocket stream                                             |
+| `sse-server`                                                      | SSE (только server-stream)                                   |
+| `kafka`                                                           | Kafka-контракт (отдельный, только этот флаг из транспортных) |
+| `mcp-server`                                                      | MCP-контракт (отдельный; детали — references/mcp.md)         |
+| `log` / `trace` / `metrics`, `http-prefix`, `swaggerTags`, `desc` | общие                                                        |
+| `tagOmitemptyAll`                                                 | `omitempty` на все поля exchange                             |
+| legacy `kafka-consumer` / `kafka-publisher`                       | **отклоняются** валидатором                                  |
 
-REST и JSON-RPC могут жить на одном интерфейсе. Kafka — отдельный контракт
-(смешение с http/jsonrpc/ws/sse/stream запрещено). MCP — отдельный контракт.
+REST и JSON-RPC могут жить на одном интерфейсе. Kafka — отдельный контракт (смешение с http/jsonrpc/ws/sse/stream запрещено). MCP — отдельный контракт.
 
 ## Уровень метода: HTTP-семейство
 
-| Аннотация | Значения / дефолт |
-|---|---|
-| `http-method=<метод>` | GET, POST, PUT, PATCH, DELETE, OPTIONS; дефолт POST |
-| `http-path=<путь>` | `:param`-placeholders |
-| `http-success=<код>` | дефолт `200` |
-| `http-args=<arg>\|<ключ>[\|<mode>]` | query/path |
-| `http-headers=<arg>\|<заголовок>[\|<mode>]` | header |
-| `http-cookies=<arg>\|<cookie>[\|<mode>]` | cookie |
-| `<код>=<pkg>:<Type>` | HTTP-ошибки, коды 400–599, напр. `404=errs:NotFound`; плюс ошибки, найденные в реализациях |
-| `handler=<модуль>:<Func>` | полностью свой Fiber-обработчик |
-| `http-response=<модуль>:<Func>` | свой обработчик ответа |
-| `requestContentType=<mime>` | дефолт `application/json` |
-| `responseContentType=<mime>` | — |
-| `http-multipart`, `http-part-name=<arg>\|<часть>`, `http-part-content=<arg>\|<mime>` | multipart |
-| `enableInlineSingle` | одиночный result без обёртки-объекта |
-| `log-skip=<переменная>` | не логировать; значения `request`/`response` — весь атрибут |
-| `deprecated`, `summary=`, `desc=`, `requestBodyDesc=`, `swaggerTags=` | OpenAPI-тексты |
-| `stream=server\|client\|bidi` | направление stream (см. ниже) |
-| `ws-path=`, `sse-path=` | путь stream-endpoint (с `:param`) |
+| Аннотация                                                                            | Значения / дефолт                                                                          |
+|--------------------------------------------------------------------------------------|--------------------------------------------------------------------------------------------|
+| `http-method=<метод>`                                                                | GET, POST, PUT, PATCH, DELETE, OPTIONS; дефолт POST                                        |
+| `http-path=<путь>`                                                                   | `:param`-placeholders                                                                      |
+| `http-success=<код>`                                                                 | дефолт `200`                                                                               |
+| `http-args=<arg>\|<ключ>[\|<mode>]`                                                  | query/path                                                                                 |
+| `http-headers=<arg>\|<заголовок>[\|<mode>]`                                          | header                                                                                     |
+| `http-cookies=<arg>\|<cookie>[\|<mode>]`                                             | cookie                                                                                     |
+| `<код>=<pkg>:<Type>`                                                                 | HTTP-ошибки, коды 400–599, напр. `404=errs:NotFound`; плюс ошибки, найденные в реализациях |
+| `handler=<модуль>:<Func>`                                                            | полностью свой Fiber-обработчик                                                            |
+| `http-response=<модуль>:<Func>`                                                      | свой обработчик ответа                                                                     |
+| `requestContentType=<mime>`                                                          | дефолт `application/json`                                                                  |
+| `responseContentType=<mime>`                                                         | —                                                                                          |
+| `http-multipart`, `http-part-name=<arg>\|<часть>`, `http-part-content=<arg>\|<mime>` | multipart                                                                                  |
+| `enableInlineSingle`                                                                 | одиночный result без обёртки-объекта                                                       |
+| `log-skip=<переменная>`                                                              | не логировать; значения `request`/`response` — весь атрибут                                |
+| `deprecated`, `summary=`, `desc=`, `requestBodyDesc=`, `swaggerTags=`                | OpenAPI-тексты                                                                             |
+| `stream=server\|client\|bidi`                                                        | направление stream (см. ниже)                                                              |
+| `ws-path=`, `sse-path=`                                                              | путь stream-endpoint (с `:param`)                                                          |
 
 ## Уровень метода: Kafka (контракт `@tg kafka`)
 
-| Аннотация | Значения / дефолт |
-|---|---|
-| `kafka-topic=<топик>` | обязателен, уникален в проекте |
-| `kafka-key=<аргумент>` | string / []byte / []string / [][]byte |
-| `kafka-headers=<arg>\|<header>,…` | пары аргумент→header |
-| `kafka-message=<аргумент>` | тело записи; иначе должен быть ровно один свободный аргумент |
-| `kafka-codec=<имя>` | `json` (дефолт), `bytes`, `msgpack`, `cbor`, `yaml`, `xml` |
-| `kafka-acks=<режим>` | `noAck` / `leaderAck` / `allISRAcks` (дефолт) |
+| Аннотация                         | Значения / дефолт                                            |
+|-----------------------------------|--------------------------------------------------------------|
+| `kafka-topic=<топик>`             | обязателен, уникален в проекте                               |
+| `kafka-key=<аргумент>`            | string / []byte / []string / [][]byte                        |
+| `kafka-headers=<arg>\|<header>,…` | пары аргумент→header                                         |
+| `kafka-message=<аргумент>`        | тело записи; иначе должен быть ровно один свободный аргумент |
+| `kafka-codec=<имя>`               | `json` (дефолт), `bytes`, `msgpack`, `cbor`, `yaml`, `xml`   |
+| `kafka-acks=<режим>`              | `noAck` / `leaderAck` / `allISRAcks` (дефолт)                |
 
 Методы Kafka: первый аргумент `context.Context`, единственный результат `error`,
 message не pointer. Key/header/message — разные аргументы. Примеры — references/kafka.md.
@@ -111,35 +108,35 @@ MCP-контракт — отдельный интерфейс (смешение
 
 **Интерфейс:**
 
-| Аннотация | Роль |
-|---|---|
-| `mcp-server` | включает контракт |
-| `mcp-path=/mcp` | HTTP path endpoint |
-| `mcp-http` / `mcp-stdio` | сузить транспорты (без обоих — включены оба) |
-| `title` / `version` | serverInfo |
-| `desc` / `mcp-instructions` | instructions в discover; длинный текст — `file:путь` / `file:путь#Секция` |
-| `mcp-cache-ttl` (≥0) / `mcp-cache-scope` (`public` дефолт / `private`) | cache hints |
-| `mcp-list-changed` | capability listChanged + subscribe |
-| `mcp-ext-skills` + `mcp-skills=`путь``, `mcp-ext-skills-dir` | Skills extension (статические скилы: каталог с `SKILL.md`, `name` == basename) |
-| `mcp-ext-tasks` | Tasks extension |
-| `mcp-ext-ui` | MCP Apps / UI |
-| `mcp-ext-oauth-cc` / `mcp-ext-enterprise-auth` | auth advertise |
-| `mcp-resource-metadata` | Protected Resource Metadata |
+| Аннотация                                                              | Роль                                                                           |
+|------------------------------------------------------------------------|--------------------------------------------------------------------------------|
+| `mcp-server`                                                           | включает контракт                                                              |
+| `mcp-path=/mcp`                                                        | HTTP path endpoint                                                             |
+| `mcp-http` / `mcp-stdio`                                               | сузить транспорты (без обоих — включены оба)                                   |
+| `title` / `version`                                                    | serverInfo                                                                     |
+| `desc` / `mcp-instructions`                                            | instructions в discover; длинный текст — `file:путь` / `file:путь#Секция`      |
+| `mcp-cache-ttl` (≥0) / `mcp-cache-scope` (`public` дефолт / `private`) | cache hints                                                                    |
+| `mcp-list-changed`                                                     | capability listChanged + subscribe                                             |
+| `mcp-ext-skills` + `mcp-skills=`путь``, `mcp-ext-skills-dir`           | Skills extension (статические скилы: каталог с `SKILL.md`, `name` == basename) |
+| `mcp-ext-tasks`                                                        | Tasks extension                                                                |
+| `mcp-ext-ui`                                                           | MCP Apps / UI                                                                  |
+| `mcp-ext-oauth-cc` / `mcp-ext-enterprise-auth`                         | auth advertise                                                                 |
+| `mcp-resource-metadata`                                                | Protected Resource Metadata                                                    |
 
 **Метод** (`@tg mcp=<kind>` обязателен):
 
-| Аннотация | Роль |
-|---|---|
+| Аннотация                                                    | Роль                                                                                                  |
+|--------------------------------------------------------------|-------------------------------------------------------------------------------------------------------|
 | `mcp=tool` / `resource` / `template` / `prompt` / `complete` | kinds; `resource`/`template` требуют `mcp-uri`, `complete` — `mcp-ref` (prompt name или resource URI) |
-| `mcp=resources-list` | динамический resources/list |
-| `mcp=skills-list` / `skill-get` / `directory` | динамические Skills / directory |
-| `mcp-name` | wire-имя (паттерн `[A-Za-z0-9._-]{1,128}`, дефолт LowerCamel(метод)) |
-| `mcp-uri` | URI ресурса/шаблона (обязателен для resource/template) |
-| `mcp-mime` | дефолт `application/json`; `ui://` → `text/html;profile=mcp-app` |
-| `mcp-title`, `mcp-annotations`, `mcp-icons` | метаданные tool |
-| `mcp-content` | `both` (дефолт) / `structured` / `text` |
-| `mcp-ui` / `mcp-ui-visibility` | tool → UI-ресурс (`ui://`, URI совпадает с ресурсом) |
-| `mcp-task` | tool может вернуть task (требует `mcp-ext-tasks`) |
+| `mcp=resources-list`                                         | динамический resources/list                                                                           |
+| `mcp=skills-list` / `skill-get` / `directory`                | динамические Skills / directory                                                                       |
+| `mcp-name`                                                   | wire-имя (паттерн `[A-Za-z0-9._-]{1,128}`, дефолт LowerCamel(метод))                                  |
+| `mcp-uri`                                                    | URI ресурса/шаблона (обязателен для resource/template)                                                |
+| `mcp-mime`                                                   | дефолт `application/json`; `ui://` → `text/html;profile=mcp-app`                                      |
+| `mcp-title`, `mcp-annotations`, `mcp-icons`                  | метаданные tool                                                                                       |
+| `mcp-content`                                                | `both` (дефолт) / `structured` / `text`                                                               |
+| `mcp-ui` / `mcp-ui-visibility`                               | tool → UI-ресурс (`ui://`, URI совпадает с ресурсом)                                                  |
+| `mcp-task`                                                   | tool может вернуть task (требует `mcp-ext-tasks`)                                                     |
 
 **Аргумент:** `mcp-header` — значение из HTTP-заголовка `Mcp-Param-<name>`
 (только string/bool/int-скаляры, уникален в методе case-insensitive);
@@ -194,11 +191,11 @@ GetProfile(ctx context.Context, token string) (result dto.Profile, err error)
 
 Формат `arg|key` или `arg|key|mode`. Дефолт — `body`.
 
-| Mode | Сервер | Клиент | OpenAPI |
-|---|---|---|---|
-| `explicit` | значение только через header/cookie/query/path, в body не дублируется | аргумент в сигнатуре | отдельный parameter |
-| `implicit` | как explicit, значение часто из middleware/контекста | аргумент **может исчезнуть** из сигнатуры | документируется |
-| `body` | тело первично, HTTP-элемент — overlay/override | в теле JSON | в schema тела |
+| Mode       | Сервер                                                                | Клиент                                    | OpenAPI             |
+|------------|-----------------------------------------------------------------------|-------------------------------------------|---------------------|
+| `explicit` | значение только через header/cookie/query/path, в body не дублируется | аргумент в сигнатуре                      | отдельный parameter |
+| `implicit` | как explicit, значение часто из middleware/контекста                  | аргумент **может исчезнуть** из сигнатуры | документируется     |
+| `body`     | тело первично, HTTP-элемент — overlay/override                        | в теле JSON                               | в schema тела       |
 
 ```go
 // @tg http-headers=token|Authorization|explicit
@@ -215,9 +212,10 @@ GetProfile(ctx context.Context, token string) (profile dto.Profile, err error)
 - **Пара ошибок**: если ошибка сервиса структурно реализует
   `ExternalError() error` (сгенерированный интерфейс в `transport/errors.go`,
   импорт не нужен) — клиенту уходит именно она, а исходная ошибка с цепочкой
-  остаётся только в call-лог. REST — статус/тело (HTTP-код через `Code() int`,
-  иначе 500); JSON-RPC и стримы — код `-32000`; без `ExternalError()` —
-  внутренняя маскировка (`-32603`/500). Также распознаются `Code() int` и
+  остаётся только в call-лог. REST — статус/тело; JSON-RPC и стримы — код
+  `-32000`; без `ExternalError()` ошибка уходит как есть (REST — 500,
+  JSON-RPC и стримы — `-32000`); `-32603` маскируется только при итоговом
+  коде `-32603`. Вторым шагом `Code() int` подменяет код; также распознаётся
   `RedirectTo() string`.
 - JSON-RPC: имя метода `{contract}.{method}` в camelCase; batch — на стороне
   server/clients.

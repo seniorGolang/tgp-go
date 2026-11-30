@@ -341,6 +341,24 @@ func (r *ClientRenderer) streamTSQueryExpr(contract *model.Contract, method *mod
 	return streamObjectLit(fields...)
 }
 
+// contractUsesCookieSanitize — есть ли в контракте клиентский cookie-аргумент,
+// попадающий в заголовки: файловый эмиттер подключает import по этому признаку.
+func (r *ClientRenderer) contractUsesCookieSanitize(contract *model.Contract) (ok bool) {
+
+	for _, method := range contract.Methods {
+		implicit := model.HTTPImplicitArgSet(model.BuildHTTPArgMappings(r.project, contract, method))
+		for argName := range model.HTTPCookieArgMapForRequest(r.project, contract, method) {
+			if _, skip := implicit[argName]; skip {
+				continue
+			}
+			if r.clientArgByName(contract, method, argName) != nil {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (r *ClientRenderer) streamTSHeadersExpr(contract *model.Contract, method *model.Method) (expr *tsg.Statement) {
 
 	implicit := model.HTTPImplicitArgSet(model.BuildHTTPArgMappings(r.project, contract, method))
@@ -362,7 +380,7 @@ func (r *ClientRenderer) streamTSHeadersExpr(contract *model.Contract, method *m
 		if r.clientArgByName(contract, method, argName) == nil {
 			continue
 		}
-		cookieParts = append(cookieParts, tsg.NewStatement().Lit(cookieName).Op("+").Lit("=").Op("+").ID("encodeURIComponent").Call(
+		cookieParts = append(cookieParts, tsg.NewStatement().Lit(cookieName).Op("+").Lit("=").Op("+").ID("sanitizeCookieValue").Call(
 			tsg.NewStatement().ID("String").Call(tsg.NewStatement().ID(tsSafeName(argName))),
 		))
 	}

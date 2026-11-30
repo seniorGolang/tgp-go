@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -79,16 +80,21 @@ func (s *Engine) serveHTTP(writer http.ResponseWriter, request *http.Request) {
 		writeHTTPError(writer, http.StatusRequestEntityTooLarge, NewErrorMessage(nil, ErrorInvalidRequest, "request body exceeds 1 MiB", nil))
 		return
 	}
-	msg, err := DecodeMessage(body)
-	if err != nil {
-		writeHTTPError(writer, http.StatusBadRequest, NewErrorMessage(nil, ErrorInvalidRequest, err.Error(), nil))
+	msgs, batch, decodeErr := DecodeMessages(body)
+	if decodeErr != nil {
+		writeHTTPError(writer, http.StatusBadRequest, NewErrorMessage(nil, ErrorInvalidRequest, decodeErr.Error(), nil))
 		return
 	}
 	sessionID := request.Header.Get(HeaderSessionID)
 	if sessionID != "" && !s.sessionAlive(sessionID, subject) {
-		writeHTTPError(writer, http.StatusNotFound, NewErrorMessage(msg.ID, ErrorInvalidRequest, "session not found: initialize again", nil))
+		writeHTTPError(writer, http.StatusNotFound, NewErrorMessage(nil, ErrorInvalidRequest, "session not found: initialize again", nil))
 		return
 	}
+	if batch {
+		s.serveHTTPBatch(writer, request, sessionID, msgs)
+		return
+	}
+	msg := msgs[0]
 	if msg.IsNotification() && msg.Method != "" {
 
 		notificationCtx := request.Context()
@@ -99,37 +105,8 @@ func (s *Engine) serveHTTP(writer http.ResponseWriter, request *http.Request) {
 		writer.WriteHeader(http.StatusAccepted)
 		return
 	}
-	meta, metaErr := ParseRequestMeta(msg.Params)
-	if metaErr != nil {
-		writeHTTPError(writer, http.StatusBadRequest, NewErrorMessage(msg.ID, ErrorInvalidParams, metaErr.Error(), nil))
-		return
-	}
-	paramHeaders := map[string]string{}
-	if msg.Method == "tools/call" {
-		var params struct {
-			Name      string          `json:"name"`
-			Arguments json.RawMessage `json:"arguments"`
-		}
-		_ = json.Unmarshal(msg.Params, &params)
-		if paths := s.ToolHeaders[params.Name]; len(paths) > 0 {
-			paramHeaders, _ = ParamHeadersFromArguments(params.Arguments, paths)
-		}
-	}
-	if err = ValidateRequestHeaders(request.Header, msg, meta, paramHeaders); err != nil {
-		protocol, _ := AsProtocolError(err)
-		if protocol == nil {
-			protocol = HeaderMismatch(err.Error())
-		}
-		writeHTTPError(writer, http.StatusBadRequest, NewErrorMessage(msg.ID, protocol.Code, protocol.Message, protocol.Data))
-		return
-	}
-	if meta.ProtocolVersion != "" && !s.versionSupported(meta.ProtocolVersion) {
-		protocol := UnsupportedVersion(meta.ProtocolVersion, s.Supported)
-		writeHTTPError(writer, http.StatusBadRequest, NewErrorMessage(msg.ID, protocol.Code, protocol.Message, protocol.Data))
-		return
-	}
-	if _, ok := s.methods[msg.Method]; !ok {
-		writeHTTPError(writer, http.StatusNotFound, NewErrorMessage(msg.ID, ErrorMethodNotFound, "Method not found: "+msg.Method, nil))
+	if protocol := s.messageHeaderProtocol(request, msg); protocol != nil {
+		writeHTTPError(writer, httpStatusForCode(protocol.Code), NewErrorMessage(msg.ID, protocol.Code, protocol.Message, protocol.Data))
 		return
 	}
 	if msg.Method == "initialize" {
@@ -137,6 +114,7 @@ func (s *Engine) serveHTTP(writer http.ResponseWriter, request *http.Request) {
 			writer.Header().Set(HeaderSessionID, newSessionID)
 		}
 	}
+	writer.Header().Set("Cache-Control", s.cacheControlHeader())
 	requestCtx := request.Context()
 	if sessionID != "" {
 		requestCtx = WithConnScope(requestCtx, sessionID)
@@ -169,6 +147,88 @@ func (s *Engine) serveHTTP(writer http.ResponseWriter, request *http.Request) {
 		}
 		_ = emitter.Result(NewErrorMessage(msg.ID, ErrorInternal, err.Error(), nil))
 	}
+}
+
+func (s *Engine) cacheControlHeader() (value string) {
+
+	maxAge := int(s.sessionTTL() / time.Second)
+	if s.CacheScope == CacheScopePrivate {
+		return "private,max-age=" + strconv.Itoa(maxAge)
+	}
+	return "public,max-age=" + strconv.Itoa(maxAge)
+}
+
+func (s *Engine) messageHeaderProtocol(request *http.Request, msg Message) (protocol *ProtocolError) {
+
+	meta, metaErr := ParseRequestMeta(msg.Params)
+	if metaErr != nil {
+		return InvalidParams(metaErr.Error(), nil)
+	}
+	paramHeaders := map[string]string{}
+	if msg.Method == "tools/call" {
+		var params struct {
+			Name      string          `json:"name"`
+			Arguments json.RawMessage `json:"arguments"`
+		}
+		_ = json.Unmarshal(msg.Params, &params)
+		if paths := s.ToolHeaders[params.Name]; len(paths) > 0 {
+			paramHeaders, _ = ParamHeadersFromArguments(params.Arguments, paths)
+		}
+	}
+	if err := ValidateRequestHeaders(request.Header, msg, meta, paramHeaders); err != nil {
+		if protocol, ok := AsProtocolError(err); ok {
+			return protocol
+		}
+		return HeaderMismatch(err.Error())
+	}
+	if meta.ProtocolVersion != "" && !s.versionSupported(meta.ProtocolVersion) {
+		return UnsupportedVersion(meta.ProtocolVersion, s.Supported)
+	}
+	if _, ok := s.methods[msg.Method]; !ok {
+		return MethodNotFound(msg.Method)
+	}
+	return nil
+}
+
+func (s *Engine) serveHTTPBatch(writer http.ResponseWriter, request *http.Request, sessionID string, msgs []Message) {
+
+	ctx := request.Context()
+	if sessionID != "" {
+		ctx = WithConnScope(ctx, sessionID)
+	}
+	notificationOnly := true
+	for _, msg := range msgs {
+		if !msg.IsNotification() {
+			notificationOnly = false
+			break
+		}
+	}
+	if notificationOnly {
+		for _, msg := range msgs {
+			_ = s.Handle(ctx, msg, discardEmitter{})
+		}
+		writer.WriteHeader(http.StatusAccepted)
+		return
+	}
+	writer.Header().Set("Cache-Control", s.cacheControlHeader())
+	sse, sseErr := NewSSEEmitter(writer)
+	if sseErr != nil {
+		writeHTTPError(writer, http.StatusInternalServerError, NewErrorMessage(nil, ErrorInternal, sseErr.Error(), nil))
+		return
+	}
+	emitter := batchEmitter{SSEEmitter: sse}
+	for _, msg := range msgs {
+		if msg.IsNotification() {
+			_ = s.Handle(ctx, msg, discardEmitter{})
+			continue
+		}
+		if protocol := s.messageHeaderProtocol(request, msg); protocol != nil {
+			_ = emitter.Notify(NewErrorMessage(msg.ID, protocol.Code, protocol.Message, protocol.Data))
+			continue
+		}
+		_ = s.Handle(ctx, msg, emitter)
+	}
+	_ = sse.Close()
 }
 
 func (s *Engine) serveStream(writer http.ResponseWriter, request *http.Request) {
@@ -216,13 +276,17 @@ func (s *Engine) serveStream(writer http.ResponseWriter, request *http.Request) 
 	ctx, cancel = context.WithCancel(ctx)
 	defer cancel()
 
-	if alive, busy := s.attachIfAlive(sessionID, subject, cancel); !alive {
+	handle := &streamHandle{cancel: cancel}
+	alive, busy := s.attachIfAlive(sessionID, subject, handle)
+	if !alive {
 		writeHTTPError(writer, http.StatusNotFound, NewErrorMessage(nil, ErrorInvalidRequest, "session not found: initialize again", nil))
 		return
-	} else if busy {
+	}
+	if busy {
 		writeHTTPError(writer, http.StatusConflict, NewErrorMessage(nil, ErrorInvalidRequest, "another event stream is active for this session", nil))
 		return
 	}
+	defer s.detachIfAlive(sessionID, handle)
 	sse, sseErr := NewSSEEmitter(writer)
 	if sseErr != nil {
 		writeHTTPError(writer, http.StatusInternalServerError, NewErrorMessage(nil, ErrorInternal, sseErr.Error(), nil))

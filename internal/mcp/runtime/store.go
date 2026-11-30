@@ -29,14 +29,15 @@ func NewMemoryTaskStore() (store *MemoryTaskStore) {
 
 func taskExpired(task Task, now time.Time) (expired bool) {
 
-	if task.TTLMs == nil || *task.TTLMs <= 0 {
-		return false
+	ttl := defaultTaskTTL
+	if task.TTLMs != nil && *task.TTLMs > 0 {
+		ttl = time.Duration(*task.TTLMs) * time.Millisecond
 	}
 	createdAt, parseErr := time.Parse(time.RFC3339Nano, task.CreatedAt)
 	if parseErr != nil {
-		return false
+		return true
 	}
-	return now.After(createdAt.Add(time.Duration(*task.TTLMs) * time.Millisecond))
+	return now.After(createdAt.Add(ttl))
 }
 
 func (s *MemoryTaskStore) Put(ctx context.Context, task Task) (err error) {

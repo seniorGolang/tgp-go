@@ -44,10 +44,6 @@ func DecodeMessage(data []byte) (msg Message, err error) {
 		err = errors.New("empty message")
 		return
 	}
-	if trimmed[0] == '[' {
-		err = errors.New("JSON-RPC batch is not supported")
-		return
-	}
 	if err = json.Unmarshal(trimmed, &msg); err != nil {
 		return
 	}
@@ -57,6 +53,40 @@ func DecodeMessage(data []byte) (msg Message, err error) {
 	}
 	if msg.JSONRPC == "" {
 		msg.JSONRPC = JSONRPCVersion
+	}
+	return
+}
+
+func DecodeMessages(data []byte) (msgs []Message, batch bool, err error) {
+
+	trimmed := bytes.TrimSpace(data)
+	if len(trimmed) == 0 {
+		err = errors.New("empty message")
+		return
+	}
+	if trimmed[0] != '[' {
+		var msg Message
+		if msg, err = DecodeMessage(trimmed); err != nil {
+			return
+		}
+		return []Message{msg}, false, nil
+	}
+	batch = true
+	if err = json.Unmarshal(trimmed, &msgs); err != nil {
+		return
+	}
+	if len(msgs) == 0 {
+		err = errors.New("empty batch")
+		return
+	}
+	for i := range msgs {
+		if msgs[i].JSONRPC != "" && msgs[i].JSONRPC != JSONRPCVersion {
+			err = fmt.Errorf("unsupported jsonrpc version %q", msgs[i].JSONRPC)
+			return
+		}
+		if msgs[i].JSONRPC == "" {
+			msgs[i].JSONRPC = JSONRPCVersion
+		}
 	}
 	return
 }

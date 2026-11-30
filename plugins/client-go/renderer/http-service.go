@@ -44,11 +44,13 @@ func (r *ClientRenderer) httpClientMethodFunc(ctx context.Context, contract *mod
 			bg.Var().Id("baseURL").Op("*").Qual(PackageURL, "URL")
 			bg.If(List(Id("baseURL"), Err()).Op("=").Qual(PackageURL, "Parse").Call(Id("cli").Dot("endpoint")).Op(";").Err().Op("!=").Nil()).Block(Return())
 			bg.Line()
+			// Путь строится сегментами без path.Join: Clean поверх значений
+			// параметров превращает "../admin/x" в обход маршрута. Сырые
+			// сегменты — в Path, экранированные — в RawPath: String()
+			// использует RawPath как есть, двойного кодирования нет.
 			pathSegments := strings.Split(fullURLPath, "/")
-			pathJoinArgs := make([]Code, 0, len(pathSegments)+1)
-			escapedJoinArgs := make([]Code, 0, len(pathSegments)+1)
-			pathJoinArgs = append(pathJoinArgs, Lit("/"))
-			escapedJoinArgs = append(escapedJoinArgs, Lit("/"))
+			rawSegments := make([]Code, 0, len(pathSegments))
+			escapedSegments := make([]Code, 0, len(pathSegments))
 			for _, seg := range pathSegments {
 				if seg == "" {
 					continue
@@ -57,17 +59,15 @@ func (r *ClientRenderer) httpClientMethodFunc(ctx context.Context, contract *mod
 					paramName := after
 					paramVar := r.argByPathParamName(contract, method, paramName)
 					paramValue := r.varToString(ctx, paramVar)
-					pathJoinArgs = append(pathJoinArgs, paramValue)
-					escapedJoinArgs = append(escapedJoinArgs, Qual(PackageURL, "PathEscape").Call(paramValue))
+					rawSegments = append(rawSegments, paramValue)
+					escapedSegments = append(escapedSegments, Qual(PackageURL, "PathEscape").Call(paramValue))
 				} else {
-					pathJoinArgs = append(pathJoinArgs, Lit(seg))
-					escapedJoinArgs = append(escapedJoinArgs, Lit(seg))
+					rawSegments = append(rawSegments, Lit(seg))
+					escapedSegments = append(escapedSegments, Lit(seg))
 				}
 			}
-			bg.Id("routePath").Op(":=").Qual(PackagePath, "Join").Call(pathJoinArgs...)
-			bg.Id("escapedPath").Op(":=").Qual(PackagePath, "Join").Call(escapedJoinArgs...)
-			// Сырые сегменты — в Path, экранированные — в RawPath: String()
-			// использует RawPath как есть, двойного кодирования нет.
+			bg.Id("routePath").Op(":=").Lit("/").Op("+").Qual(PackageStrings, "Join").Call(Index().String().Values(rawSegments...), Lit("/"))
+			bg.Id("escapedPath").Op(":=").Lit("/").Op("+").Qual(PackageStrings, "Join").Call(Index().String().Values(escapedSegments...), Lit("/"))
 			bg.Id("baseURL").Dot("Path").Op("=").Id("joinEndpointPath").Call(Id("baseURL").Dot("Path"), Id("routePath"))
 			bg.Id("baseURL").Dot("RawPath").Op("=").Id("joinEndpointPath").Call(Id("baseURL").Dot("RawPath"), Id("escapedPath"))
 			bg.Id("baseURL").Dot("RawQuery").Op("=").Lit("")

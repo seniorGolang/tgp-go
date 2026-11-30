@@ -40,6 +40,9 @@ func (r *ClientRenderer) RenderJSONRPCClientClass(contract *model.Contract) (err
 		file.ImportType("./jsonrpc/utils/jsonrpc", "JsonRpcCall", "JsonRpcParams", "ResponseRPC", "ID")
 		file.ImportType("./batch", "BatchRequest")
 	}
+	if r.contractUsesCookieSanitize(contract) {
+		file.ImportNamed("./form", "sanitizeCookieValue")
+	}
 
 	for _, method := range contract.Methods {
 		var args []*model.Variable

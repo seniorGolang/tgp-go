@@ -32,15 +32,10 @@ func (r *contractRenderer) renderHTTPTypes(srcFile *GoFile) {
 	fields := []Code{
 		Id("errorHandler").Id("ErrorHandler"),
 		Id("svc").Op("*").Id("server" + r.contract.Name),
+		// srv нужен всем контрактам: route-level in-flight (requests_in_flight)
+		// читает http.srv.inFlightMiddleware в SetRoutes безусловно.
+		Id("srv").Op("*").Id("Server"),
 	}
-	// base нужен только escape-hatch методам (handler= / http-response=) —
-	// в остальных контрактах поле мёртвое.
-	if r.contractUsesBase() {
-		fields = append(fields, Id("base").Qual(r.contract.PkgPath, r.contract.Name))
-	}
-	// srv нужен всем контрактам: route-level in-flight (requests_in_flight)
-	// читает http.srv.inFlightMiddleware в SetRoutes безусловно.
-	fields = append(fields, Id("srv").Op("*").Id("Server"))
 	srcFile.Type().Id("http" + r.contract.Name).Struct(fields...)
 }
 
@@ -48,9 +43,6 @@ func (r *contractRenderer) renderHTTPNewFunc(srcFile *GoFile) {
 
 	values := Dict{
 		Id("svc"): Id("newServer" + r.contract.Name).Call(Id("svc" + r.contract.Name)),
-	}
-	if r.contractUsesBase() {
-		values[Id("base")] = Id("svc" + r.contract.Name)
 	}
 	srcFile.Line().Func().Id("new"+r.contract.Name).
 		Params(Id("svc"+r.contract.Name).Qual(r.contract.PkgPath, r.contract.Name)).
@@ -121,7 +113,7 @@ func (r *contractRenderer) renderHTTPSetRoutes(srcFile *GoFile) {
 						handlerQual := r.methodHandlerQual(srcFile, method)
 						bg.Id("route").Dot(toCamel(r.methodHTTPMethod(method))).
 							Call(routeArgs(Lit(r.methodHTTPPath(method)), Func().Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx")).Params(Err().Error()).Block(
-								Return(handlerQual.Call(Id(VarNameFtx), Id("http").Dot("base"))),
+								Return(handlerQual.Call(Id(VarNameFtx), Id("http").Dot("svc"))),
 							))...)
 						continue
 					}

@@ -190,6 +190,7 @@ func (r *ClientRenderer) emitWSDial(bg *Group) {
 		),
 		Return(),
 	)
+	bg.Id("conn").Dot("SetReadLimit").Call(Int64().Call(Id("cli").Dot("maxSSEEventSize")))
 }
 
 func (r *ClientRenderer) emitStreamRequestHeaders(ctx context.Context, bg *Group, contract *model.Contract, method *model.Method, requestVar string) {
@@ -264,6 +265,7 @@ func (r *ClientRenderer) wsOutputMethod(ctx context.Context, contract *model.Con
 			),
 		).Call()
 		bg.Id("streamID").Op(":=").Qual(jsonPkg, "RawMessage").Call(Qual(PackageFmt, "Appendf").Call(Nil(), Lit("%q"), Qual(PackageUUID, "NewString").Call()))
+		bg.Id("conn").Dot("SetWriteDeadline").Call(Qual(PackageTime, "Now").Call().Dot("Add").Call(Id("wsWriteTimeout")))
 		bg.If(Err().Op("=").Id("conn").Dot("WriteJSON").Call(Id("rpcMessage").Values(Dict{
 			Id("ID"): Id("streamID"), Id("Version"): Lit("2.0"), Id("Method"): Lit(r.jsonRPCWireMethod(contract, method)), Id("Params"): Id("params"),
 		})).Op(";").Err().Op("!=").Nil()).Block(
@@ -302,6 +304,7 @@ func (r *ClientRenderer) wsOutputMethod(ctx context.Context, contract *model.Con
 				bg.Go().Func().Params().Block(
 					Defer().Func().Params().Block(
 						List(Id("endParams"), Id("_")).Op(":=").Qual(jsonPkg, "Marshal").Call(Id("streamEndParams").Values(Dict{Id("ID"): Id("streamID")})),
+						Id("conn").Dot("SetWriteDeadline").Call(Qual(PackageTime, "Now").Call().Dot("Add").Call(Id("wsWriteTimeout"))),
 						Id("_").Op("=").Id("conn").Dot("WriteJSON").Call(Id("rpcMessage").Values(Dict{
 							Id("Version"): Lit("2.0"), Id("Method"): Lit(model.JSONRPCStreamEndMethod), Id("Params"): Id("endParams"),
 						})),
@@ -313,6 +316,7 @@ func (r *ClientRenderer) wsOutputMethod(ctx context.Context, contract *model.Con
 								If(Op("!").Id("ok")).Block(Return()),
 								List(Id("chunkParams"), Id("chunkErr")).Op(":=").Qual(jsonPkg, "Marshal").Call(Id("streamChunkParams").Values(Dict{Id("ID"): Id("streamID"), Id("Item"): Id("item")})),
 								If(Id("chunkErr").Op("!=").Nil()).Block(Return()),
+								Id("conn").Dot("SetWriteDeadline").Call(Qual(PackageTime, "Now").Call().Dot("Add").Call(Id("wsWriteTimeout"))),
 								If(Err().Op(":=").Id("conn").Dot("WriteJSON").Call(Id("rpcMessage").Values(Dict{
 									Id("Version"): Lit("2.0"), Id("Method"): Lit(model.JSONRPCStreamMethod), Id("Params"): Id("chunkParams"),
 								})).Op(";").Err().Op("!=").Nil()).Block(Return()),
@@ -363,7 +367,18 @@ func (r *ClientRenderer) wsOutputMethod(ctx context.Context, contract *model.Con
 					),
 					Continue(),
 				),
-				If(String().Call(Id(jsonTagMessage).Dot("ID")).Op("==").String().Call(Id("streamID"))).Block(Return()),
+				If(String().Call(Id(jsonTagMessage).Dot("ID")).Op("==").String().Call(Id("streamID"))).BlockFunc(func(tg *Group) {
+					// Терминальная ошибка стрима больше никуда не доставляется
+					// (сигнатура не расширяется) — единственная поверхность лог.
+					tg.If(Id(jsonTagMessage).Dot("Error").Op("!=").Nil()).Block(
+						Qual(PackageSlog, "ErrorContext").Call(
+							Id(_ctx),
+							Lit("websocket stream terminated with error"),
+							Qual(PackageSlog, "Any").Call(Lit("error"), Id(jsonTagMessage).Dot("Error")),
+						),
+					)
+					tg.Return()
+				}),
 			)
 		}).Call()
 		bg.Return()
@@ -402,21 +417,24 @@ func (r *ClientRenderer) wsClientInputMethod(ctx context.Context, contract *mode
 			),
 		).Call()
 		bg.Id("streamID").Op(":=").Qual(jsonPkg, "RawMessage").Call(Qual(PackageFmt, "Appendf").Call(Nil(), Lit("%q"), Qual(PackageUUID, "NewString").Call()))
+		bg.Id("conn").Dot("SetWriteDeadline").Call(Qual(PackageTime, "Now").Call().Dot("Add").Call(Id("wsWriteTimeout")))
 		bg.If(Err().Op("=").Id("conn").Dot("WriteJSON").Call(Id("rpcMessage").Values(Dict{Id("ID"): Id("streamID"), Id("Version"): Lit("2.0"), Id("Method"): Lit(r.jsonRPCWireMethod(contract, method)), Id("Params"): Id("params")})).Op(";").Err().Op("!=").Nil()).Block(Return())
 		bg.Id("sending").Op(":=").True()
 		bg.For(Id("sending")).Block(
 			Select().Block(
 				Case(Op("<-").Id(_ctx).Dot("Done").Call()).Block(Err().Op("=").Id(_ctx).Dot("Err").Call(), Return()),
-				Case(List(Id("item"), Id("ok")).Op(":=").Op("<-").Id(ToLowerCamel(in.Name))).Block(
-					If(Op("!").Id("ok")).Block(Id("sending").Op("=").False(), Continue()),
-					List(Id("chunkParams"), Id("chunkErr")).Op(":=").Qual(jsonPkg, "Marshal").Call(Id("streamChunkParams").Values(Dict{Id("ID"): Id("streamID"), Id("Item"): Id("item")})),
-					If(Id("chunkErr").Op("!=").Nil()).Block(Err().Op("=").Id("chunkErr"), Return()),
-					If(Err().Op("=").Id("conn").Dot("WriteJSON").Call(Id("rpcMessage").Values(Dict{Id("Version"): Lit("2.0"), Id("Method"): Lit(model.JSONRPCStreamMethod), Id("Params"): Id("chunkParams")})).Op(";").Err().Op("!=").Nil()).Block(Return()),
-				),
+				Case(List(Id("item"), Id("ok")).Op(":=").Op("<-").Id(ToLowerCamel(in.Name))).BlockFunc(func(cg *Group) {
+					cg.If(Op("!").Id("ok")).Block(Id("sending").Op("=").False(), Continue())
+					cg.List(Id("chunkParams"), Id("chunkErr")).Op(":=").Qual(jsonPkg, "Marshal").Call(Id("streamChunkParams").Values(Dict{Id("ID"): Id("streamID"), Id("Item"): Id("item")}))
+					cg.If(Id("chunkErr").Op("!=").Nil()).Block(Err().Op("=").Id("chunkErr"), Return())
+					cg.Id("conn").Dot("SetWriteDeadline").Call(Qual(PackageTime, "Now").Call().Dot("Add").Call(Id("wsWriteTimeout")))
+					cg.If(Err().Op("=").Id("conn").Dot("WriteJSON").Call(Id("rpcMessage").Values(Dict{Id("Version"): Lit("2.0"), Id("Method"): Lit(model.JSONRPCStreamMethod), Id("Params"): Id("chunkParams")})).Op(";").Err().Op("!=").Nil()).Block(Return())
+				}),
 			),
 		)
 		bg.List(Id("endParams"), Id("endErr")).Op(":=").Qual(jsonPkg, "Marshal").Call(Id("streamEndParams").Values(Dict{Id("ID"): Id("streamID")}))
 		bg.If(Id("endErr").Op("!=").Nil()).Block(Err().Op("=").Id("endErr"), Return())
+		bg.Id("conn").Dot("SetWriteDeadline").Call(Qual(PackageTime, "Now").Call().Dot("Add").Call(Id("wsWriteTimeout")))
 		bg.If(Err().Op("=").Id("conn").Dot("WriteJSON").Call(Id("rpcMessage").Values(Dict{Id("Version"): Lit("2.0"), Id("Method"): Lit(model.JSONRPCStreamEndMethod), Id("Params"): Id("endParams")})).Op(";").Err().Op("!=").Nil()).Block(Return())
 		bg.For().Block(
 			Var().Id(jsonTagMessage).Id("rpcMessage"),
@@ -472,100 +490,103 @@ func (r *ClientRenderer) sseClientMethod(ctx context.Context, contract *model.Co
 		bg.Id("errs").Op("=").Id("errCh")
 		bg.Id("statusCh").Op(":=").Make(Chan().String(), Lit(8))
 		bg.Id("status").Op("=").Id("statusCh")
-		// Ack-фаза: результат подписки — первая data-строка до chunks. Чтение
-		// синхронное; отмена ctx снимает блокировку тела (NewRequestWithContext).
 		bg.Id("scanner").Op(":=").Qual("bufio", "NewScanner").Call(Id("response").Dot("Body"))
 		bg.Id("scanner").Dot("Buffer").Call(Nil(), Id("cli").Dot("maxSSEEventSize"))
-		bg.Id("abortStream").Op(":=").Func().Params().Block(
-			Id("_").Op("=").Id("response").Dot("Body").Dot("Close").Call(),
-			Close(Id("errCh")),
-			Close(Id("statusCh")),
-			Close(Id("items")),
-		)
-		bg.Var().Id("acked").Bool()
-		bg.For(Op("!").Id("acked")).BlockFunc(func(ag *Group) {
-			ag.If(Op("!").Id("scanner").Dot("Scan").Call()).BlockFunc(func(eg *Group) {
-				// Поток закрылся до ack: транспортная ошибка или чистый EOF —
-				// потребителю, успехом это не является.
-				eg.If(Id("scanErr").Op(":=").Id("scanner").Dot("Err").Call().Op(";").Id("scanErr").Op("!=").Nil()).Block(
-					Id("errCh").Op("<-").Id("scanErr"),
-				).Else().Block(
-					Id("errCh").Op("<-").Qual(PackageErrors, "New").Call(Lit("SSE stream ended before ack")),
-				)
-				eg.Id("abortStream").Call()
-				eg.Return()
-			})
-			ag.Id("line").Op(":=").Id("scanner").Dot("Text").Call()
-			ag.If(Op("!").Qual(PackageStrings, "HasPrefix").Call(Id("line"), Lit("data:"))).Block(Continue())
-			ag.Var().Id("ackMsg").Id("rpcMessage")
-			ag.If(Id("ackErr").Op(":=").Qual(jsonPkg, "Unmarshal").Call(Index().Byte().Call(Qual(PackageStrings, "TrimSpace").Call(Id("line").Index(Lit(5), Empty()))), Op("&").Id("ackMsg")).Op(";").Id("ackErr").Op("!=").Nil()).Block(Continue())
-			ag.If(String().Call(Id("ackMsg").Dot("ID")).Op("!=").String().Call(Id("streamID"))).Block(Continue())
-			ag.If(Id("ackMsg").Dot("Error").Op("!=").Nil()).BlockFunc(func(eg *Group) {
-				eg.Id("errCh").Op("<-").Id("ackMsg").Dot("Error")
-				eg.Id("abortStream").Call()
-				eg.Return()
-			})
-			if results := r.streamResults(method); len(results) > 0 {
-				ag.Var().Id("ackData").Id(r.responseStructName(contract, method))
-				ag.If(Id("ackErr").Op(":=").Qual(jsonPkg, "Unmarshal").Call(Id("ackMsg").Dot("Result"), Op("&").Id("ackData")).Op(";").Id("ackErr").Op("!=").Nil()).BlockFunc(func(eg *Group) {
-					eg.Id("errCh").Op("<-").Qual(PackageFmt, "Errorf").Call(Lit("SSE ack could not be decoded: %w"), Id("ackErr"))
+		if len(r.streamResults(method)) > 0 {
+			// Ack-фаза только для стримов с не-канальными результатами: сервер
+			// шлёт result-кадр до chunks (sse.go). Для стримов «только канал»
+			// ack-кадр — это финал, его обрабатывает reader, и запуск насоса
+			// до первого chunk обязателен. Чтение синхронное; отмена ctx
+			// снимает блокировку тела (NewRequestWithContext).
+			bg.Id("abortStream").Op(":=").Func().Params().Block(
+				Id("_").Op("=").Id("response").Dot("Body").Dot("Close").Call(),
+				Close(Id("errCh")),
+				Close(Id("statusCh")),
+				Close(Id("items")),
+			)
+			bg.Var().Id("acked").Bool()
+			bg.For(Op("!").Id("acked")).BlockFunc(func(ag *Group) {
+				ag.If(Op("!").Id("scanner").Dot("Scan").Call()).BlockFunc(func(eg *Group) {
+					// Поток закрылся до ack: транспортная ошибка или чистый EOF —
+					// потребителю, успехом это не является.
+					eg.If(Id("scanErr").Op(":=").Id("scanner").Dot("Err").Call().Op(";").Id("scanErr").Op("!=").Nil()).Block(
+						Id("errCh").Op("<-").Id("scanErr"),
+					).Else().Block(
+						Id("errCh").Op("<-").Qual(PackageErrors, "New").Call(Lit("SSE stream ended before ack")),
+					)
 					eg.Id("abortStream").Call()
 					eg.Return()
 				})
-				for _, result := range results {
-					ag.Id(ToLowerCamel(result.Name)).Op("=").Id("ackData").Dot(ToCamel(result.Name))
+				ag.Id("line").Op(":=").Id("scanner").Dot("Text").Call()
+				ag.If(Op("!").Qual(PackageStrings, "HasPrefix").Call(Id("line"), Lit("data:"))).Block(Continue())
+				ag.Var().Id("ackMsg").Id("rpcMessage")
+				ag.If(Id("ackErr").Op(":=").Qual(jsonPkg, "Unmarshal").Call(Index().Byte().Call(Qual(PackageStrings, "TrimSpace").Call(Id("line").Index(Lit(5), Empty()))), Op("&").Id("ackMsg")).Op(";").Id("ackErr").Op("!=").Nil()).Block(Continue())
+				ag.If(String().Call(Id("ackMsg").Dot("ID")).Op("!=").String().Call(Id("streamID"))).Block(Continue())
+				ag.If(Id("ackMsg").Dot("Error").Op("!=").Nil()).BlockFunc(func(eg *Group) {
+					eg.Id("errCh").Op("<-").Id("ackMsg").Dot("Error")
+					eg.Id("abortStream").Call()
+					eg.Return()
+				})
+				if results := r.streamResults(method); len(results) > 0 {
+					ag.Var().Id("ackData").Id(r.responseStructName(contract, method))
+					ag.If(Id("ackErr").Op(":=").Qual(jsonPkg, "Unmarshal").Call(Id("ackMsg").Dot("Result"), Op("&").Id("ackData")).Op(";").Id("ackErr").Op("!=").Nil()).BlockFunc(func(eg *Group) {
+						eg.Id("errCh").Op("<-").Qual(PackageFmt, "Errorf").Call(Lit("SSE ack could not be decoded: %w"), Id("ackErr"))
+						eg.Id("abortStream").Call()
+						eg.Return()
+					})
+					for _, result := range results {
+						ag.Id(ToLowerCamel(result.Name)).Op("=").Id("ackData").Dot(ToCamel(result.Name))
+					}
 				}
-			}
-			ag.Id("acked").Op("=").True()
-		})
-		bg.If(Id("acked")).BlockFunc(func(ag *Group) {
-			ag.Go().Func().Params().Block(
-				Id("stop").Op(":=").Make(Chan().Struct()),
-				Defer().Func().Params().Block(Close(Id("stop")), Id("_").Op("=").Id("response").Dot("Body").Dot("Close").Call(), Close(Id("errCh")), Close(Id("statusCh")), Close(Id("items"))).Call(),
-				Go().Func().Params().Block(
-					Select().Block(
-						Case(Op("<-").Id(_ctx).Dot("Done").Call()).Block(Id("_").Op("=").Id("response").Dot("Body").Dot("Close").Call()),
-						Case(Op("<-").Id("stop")),
-					),
-				).Call(),
-				For(Id("scanner").Dot("Scan").Call()).Block(
-					Id("line").Op(":=").Id("scanner").Dot("Text").Call(),
-					If(Op("!").Qual(PackageStrings, "HasPrefix").Call(Id("line"), Lit("data:"))).Block(
-						If(Qual(PackageStrings, "HasPrefix").Call(Id("line"), Lit(":"))).Block(
-							Id("comment").Op(":=").Qual(PackageStrings, "TrimSpace").Call(Id("line").Index(Lit(1), Empty())),
-							If(Id("comment").Op("!=").Lit("")).Block(
-								// Статус — best-effort: потребитель без чтения
-								// status-канала не останавливает насос (drop).
-								Select().Block(
-									Case(Id("statusCh").Op("<-").Id("comment")),
-									Default().Block(),
-								),
+				ag.Id("acked").Op("=").True()
+			})
+		}
+		bg.Go().Func().Params().Block(
+			Id("stop").Op(":=").Make(Chan().Struct()),
+			Defer().Func().Params().Block(Close(Id("stop")), Id("_").Op("=").Id("response").Dot("Body").Dot("Close").Call(), Close(Id("errCh")), Close(Id("statusCh")), Close(Id("items"))).Call(),
+			Go().Func().Params().Block(
+				Select().Block(
+					Case(Op("<-").Id(_ctx).Dot("Done").Call()).Block(Id("_").Op("=").Id("response").Dot("Body").Dot("Close").Call()),
+					Case(Op("<-").Id("stop")),
+				),
+			).Call(),
+			For(Id("scanner").Dot("Scan").Call()).Block(
+				Id("line").Op(":=").Id("scanner").Dot("Text").Call(),
+				If(Op("!").Qual(PackageStrings, "HasPrefix").Call(Id("line"), Lit("data:"))).Block(
+					If(Qual(PackageStrings, "HasPrefix").Call(Id("line"), Lit(":"))).Block(
+						Id("comment").Op(":=").Qual(PackageStrings, "TrimSpace").Call(Id("line").Index(Lit(1), Empty())),
+						If(Id("comment").Op("!=").Lit("")).Block(
+							// Статус — best-effort: потребитель без чтения
+							// status-канала не останавливает насос (drop).
+							Select().Block(
+								Case(Id("statusCh").Op("<-").Id("comment")),
+								Default().Block(),
 							),
 						),
-						Continue(),
 					),
-					Var().Id(jsonTagMessage).Id("rpcMessage"),
-					If(Err().Op(":=").Qual(jsonPkg, "Unmarshal").Call(Index().Byte().Call(Qual(PackageStrings, "TrimSpace").Call(Id("line").Index(Lit(5), Empty()))), Op("&").Id(jsonTagMessage)).Op(";").Err().Op("!=").Nil()).Block(Continue()),
-					If(Id(jsonTagMessage).Dot("Method").Op("!=").Lit(model.JSONRPCStreamMethod)).Block(
-						If(String().Call(Id(jsonTagMessage).Dot("ID")).Op("==").String().Call(Id("streamID"))).Block(
-							If(Id(jsonTagMessage).Dot("Error").Op("!=").Nil()).Block(
-								Id("errCh").Op("<-").Id(jsonTagMessage).Dot("Error"),
-							),
-							Return(),
+					Continue(),
+				),
+				Var().Id(jsonTagMessage).Id("rpcMessage"),
+				If(Err().Op(":=").Qual(jsonPkg, "Unmarshal").Call(Index().Byte().Call(Qual(PackageStrings, "TrimSpace").Call(Id("line").Index(Lit(5), Empty()))), Op("&").Id(jsonTagMessage)).Op(";").Err().Op("!=").Nil()).Block(Continue()),
+				If(Id(jsonTagMessage).Dot("Method").Op("!=").Lit(model.JSONRPCStreamMethod)).Block(
+					If(String().Call(Id(jsonTagMessage).Dot("ID")).Op("==").String().Call(Id("streamID"))).Block(
+						If(Id(jsonTagMessage).Dot("Error").Op("!=").Nil()).Block(
+							Id("errCh").Op("<-").Id(jsonTagMessage).Dot("Error"),
 						),
-						Continue(),
+						Return(),
 					),
-					Var().Id("chunk").Id("rpcStreamChunk"),
-					If(Err().Op(":=").Qual(jsonPkg, "Unmarshal").Call(Id(jsonTagMessage).Dot("Params"), Op("&").Id("chunk")).Op(";").Err().Op("!=").Nil()).Block(Continue()),
-					Var().Id("item").Add(r.fieldTypeFromTypeRef(ctx, element, false)),
-					If(Err().Op(":=").Qual(jsonPkg, "Unmarshal").Call(Id("chunk").Dot("Item"), Op("&").Id("item")).Op(";").Err().Op("!=").Nil()).Block(Continue()),
-					Select().Block(Case(Id("items").Op("<-").Id("item")), Case(Op("<-").Id(_ctx).Dot("Done").Call()).Block(Return())),
+					Continue(),
 				),
-				If(Id("scanErr").Op(":=").Id("scanner").Dot("Err").Call().Op(";").Id("scanErr").Op("!=").Nil()).Block(
-					Id("errCh").Op("<-").Id("scanErr"),
-				),
-			).Call()
-		})
+				Var().Id("chunk").Id("rpcStreamChunk"),
+				If(Err().Op(":=").Qual(jsonPkg, "Unmarshal").Call(Id(jsonTagMessage).Dot("Params"), Op("&").Id("chunk")).Op(";").Err().Op("!=").Nil()).Block(Continue()),
+				Var().Id("item").Add(r.fieldTypeFromTypeRef(ctx, element, false)),
+				If(Err().Op(":=").Qual(jsonPkg, "Unmarshal").Call(Id("chunk").Dot("Item"), Op("&").Id("item")).Op(";").Err().Op("!=").Nil()).Block(Continue()),
+				Select().Block(Case(Id("items").Op("<-").Id("item")), Case(Op("<-").Id(_ctx).Dot("Done").Call()).Block(Return())),
+			),
+			If(Id("scanErr").Op(":=").Id("scanner").Dot("Err").Call().Op(";").Id("scanErr").Op("!=").Nil()).Block(
+				Id("errCh").Op("<-").Id("scanErr"),
+			),
+		).Call()
 		bg.Return()
 	})
 }

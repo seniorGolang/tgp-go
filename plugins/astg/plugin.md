@@ -18,10 +18,10 @@
 
 `contracts-dir` и `no-cache` читаются из **запроса пайплайна**. Их передают command-плагины (`tg server`, `tg swagger`, `tg astg json`, …), а не отдельная CLI у самого `astg`.
 
-| Опция | Тип | Описание |
-| ----- | --- | -------- |
+| Опция           | Тип    | Описание                                                                                                                                             |
+|-----------------|--------|------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `contracts-dir` | строка | Папка контрактов. По умолчанию `contracts`. Читаются только `.go` **в самой этой папке** (вложенные каталоги для поиска интерфейсов не сканируются). |
-| `no-cache` | bool | Не брать кэш — полный разбор заново. |
+| `no-cache`      | bool   | Не брать кэш — полный разбор заново.                                                                                                                 |
 
 Опция `--contracts` у генераторов (server, swagger, clients, …) **не сужает** снимок `astg`: в пайплайн всегда кладётся полный проект. Фильтр применяют сами command-плагины на копии. Post-плагин `astg-hook` сохраняет в локальную БД именно полный снимок.
 
@@ -33,10 +33,10 @@
 
 Рекомендуемая (и ожидаемая генераторами) раскладка:
 
-| Путь | Содержимое |
-| ---- | ---------- |
-| `contracts/*.go` | Только интерфейсы с `@tg` и пакетные аннотации. Плоский каталог: вложенные папки **не** сканируются на контракты. |
-| `contracts/dto/*.go` | DTO и shared-типы (`package dto`). В сигнатурах — `dto.User`, `dto.CreateUserRequest`. |
+| Путь                 | Содержимое                                                                                                        |
+|----------------------|-------------------------------------------------------------------------------------------------------------------|
+| `contracts/*.go`     | Только интерфейсы с `@tg` и пакетные аннотации. Плоский каталог: вложенные папки **не** сканируются на контракты. |
+| `contracts/dto/*.go` | DTO и shared-типы (`package dto`). В сигнатурах — `dto.User`, `dto.CreateUserRequest`.                            |
 
 Правила:
 
@@ -138,12 +138,12 @@ GetProfile(ctx context.Context, token string) (result dto.Profile, err error)
 
 Специальный ключ **`tags`** — теги сериализации через `|`:
 
-| Значение в `tags` | Назначение |
-| ----------------- | ---------- |
-| `json:inline` | Развернуть поле/результат в родительский JSON-объект |
-| `json:<имя>,omitempty` | Переопределить `json`-тег для exchange-структур |
-| `form:<имя>` | Имя поля при `application/x-www-form-urlencoded` |
-| `dumper:hide` | Не выводить значение в логах (omit; варианты маскирования — через доп. флаги в значении) |
+| Значение в `tags`      | Назначение                                                                               |
+|------------------------|------------------------------------------------------------------------------------------|
+| `json:inline`          | Развернуть поле/результат в родительский JSON-объект                                     |
+| `json:<имя>,omitempty` | Переопределить `json`-тег для exchange-структур                                          |
+| `form:<имя>`           | Имя поля при `application/x-www-form-urlencoded`                                         |
+| `dumper:hide`          | Не выводить значение в логах (omit; варианты маскирования — через доп. флаги в значении) |
 
 Прямой комментарий на поле/параметре **перекрывает** одноименную sub-аннотацию на методе.
 
@@ -151,113 +151,113 @@ GetProfile(ctx context.Context, token string) (result dto.Profile, err error)
 
 ### Уровень пакета
 
-| Аннотация | Описание | Пример |
-| --------- | -------- | ------ |
-| `log` | Логирование запросов по пакету | `// @tg log` |
-| `trace` | Трассировка по пакету | `// @tg trace` |
-| `metrics` | Метрики по пакету | `// @tg metrics` |
-| `http-prefix=<префикс>` | Префикс URL для методов пакета | `// @tg http-prefix=api/v1` |
-| `packageJSON=<пакет>` | JSON-кодек (по умолчанию `encoding/json`) | `// @tg packageJSON=...` |
-| `uuidPackage=<пакет>` | Пакет UUID (по умолчанию `github.com/google/uuid`) | `// @tg uuidPackage=...` |
-| `swaggerTags=<тег1,тег2>` | Теги OpenAPI | `// @tg swaggerTags=users,api` |
-| `security=<схемы>` | App2app-схемы **без URL**: `http:bearer[:JWT][\|jwks=/path/:sub/…]`, `apiKey:<in>:<name>`, `oauth2:tokenExchange`, `oauth2:clientCredentials[:jwt-bearer]`. Форма `openId` **отклоняется**. Эндпоинты AS/API — runtime options генераторов, не значения аннотации | `// @tg security=\`http:bearer:JWT\`` |
-| `servers=<адрес>;<имя>` | Серверы в OpenAPI | `// @tg servers=https://api.example.com;Production` |
-| `version=<версия>` | Версия в документации | `// @tg version=1.0.0` |
-| `title=<заголовок>` | Заголовок OpenAPI / пакета | `// @tg title=My API` |
-| `desc=<описание>` | Описание API (`info.description` в OpenAPI) | `// @tg desc=\`User management API\`` |
-| `author=<автор>` | Автор NPM-пакета (JS-клиенты) | `// @tg author=John Doe` |
-| `npmRegistry=<адрес>` | Адрес NPM-репозитория | `// @tg npmRegistry=...` |
-| `npmName=<имя>` | Имя NPM-пакета | `// @tg npmName=@myorg/my-api-client` |
-| `npmPrivate=<true\|false>` | Приватность NPM-пакета | `// @tg npmPrivate=true` |
-| `license=<лицензия>` | Лицензия NPM-пакета | `// @tg license=MIT` |
+| Аннотация                  | Описание                                                                                                                                                                                                                                                          | Пример                                              |
+|----------------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|-----------------------------------------------------|
+| `log`                      | Логирование запросов по пакету                                                                                                                                                                                                                                    | `// @tg log`                                        |
+| `trace`                    | Трассировка по пакету                                                                                                                                                                                                                                             | `// @tg trace`                                      |
+| `metrics`                  | Метрики по пакету                                                                                                                                                                                                                                                 | `// @tg metrics`                                    |
+| `http-prefix=<префикс>`    | Префикс URL для методов пакета                                                                                                                                                                                                                                    | `// @tg http-prefix=api/v1`                         |
+| `packageJSON=<пакет>`      | JSON-кодек (по умолчанию `encoding/json`)                                                                                                                                                                                                                         | `// @tg packageJSON=...`                            |
+| `uuidPackage=<пакет>`      | Пакет UUID (по умолчанию `github.com/google/uuid`)                                                                                                                                                                                                                | `// @tg uuidPackage=...`                            |
+| `swaggerTags=<тег1,тег2>`  | Теги OpenAPI                                                                                                                                                                                                                                                      | `// @tg swaggerTags=users,api`                      |
+| `security=<схемы>`         | App2app-схемы **без URL**: `http:bearer[:JWT][\|jwks=/path/:sub/…]`, `apiKey:<in>:<name>`, `oauth2:tokenExchange`, `oauth2:clientCredentials[:jwt-bearer]`. Форма `openId` **отклоняется**. Эндпоинты AS/API — runtime options генераторов, не значения аннотации | `// @tg security=\`http:bearer:JWT\``               |
+| `servers=<адрес>;<имя>`    | Серверы в OpenAPI                                                                                                                                                                                                                                                 | `// @tg servers=https://api.example.com;Production` |
+| `version=<версия>`         | Версия в документации                                                                                                                                                                                                                                             | `// @tg version=1.0.0`                              |
+| `title=<заголовок>`        | Заголовок OpenAPI / пакета                                                                                                                                                                                                                                        | `// @tg title=My API`                               |
+| `desc=<описание>`          | Описание API (`info.description` в OpenAPI)                                                                                                                                                                                                                       | `// @tg desc=\`User management API\``               |
+| `author=<автор>`           | Автор NPM-пакета (JS-клиенты)                                                                                                                                                                                                                                     | `// @tg author=John Doe`                            |
+| `npmRegistry=<адрес>`      | Адрес NPM-репозитория                                                                                                                                                                                                                                             | `// @tg npmRegistry=...`                            |
+| `npmName=<имя>`            | Имя NPM-пакета                                                                                                                                                                                                                                                    | `// @tg npmName=@myorg/my-api-client`               |
+| `npmPrivate=<true\|false>` | Приватность NPM-пакета                                                                                                                                                                                                                                            | `// @tg npmPrivate=true`                            |
+| `license=<лицензия>`       | Лицензия NPM-пакета                                                                                                                                                                                                                                               | `// @tg license=MIT`                                |
 
 ### Уровень интерфейса
 
-| Аннотация | Описание | Пример |
-| --------- | -------- | ------ |
-| `jsonRPC-server` | JSON-RPC 2.0 (+ batch) | `// @tg jsonRPC-server` |
-| `http-server` | HTTP REST | `// @tg http-server` |
-| `ws-server` | WebSocket stream transport | `// @tg ws-server` |
-| `sse-server` | SSE server-stream | `// @tg sse-server` |
-| `kafka` | Контракт событий Kafka (kafka-pub-go / kafka-sub-go) | `// @tg kafka` |
-| legacy `kafka-consumer` / `kafka-publisher` | **отклоняются** валидатором — мигрируйте на `@tg kafka` | — |
-| `log` / `trace` / `metrics` | Наблюдаемость по интерфейсу | `// @tg log` |
-| `http-prefix=<префикс>` | Префикс URL | `// @tg http-prefix=api/v1` |
-| `swaggerTags=<тег1,тег2>` | Теги OpenAPI | `// @tg swaggerTags=users,api` |
-| `tagDesc.<тег>=<описание>` | Описание тега OpenAPI | `// @tg tagDesc.users=Операции с пользователями` |
-| `tagOmitemptyAll` | `omitempty` на все поля request/response | `// @tg tagOmitemptyAll` |
-| `desc=<описание>` | Описание интерфейса | `// @tg desc=User management service` |
+| Аннотация                                   | Описание                                                | Пример                                           |
+|---------------------------------------------|---------------------------------------------------------|--------------------------------------------------|
+| `jsonRPC-server`                            | JSON-RPC 2.0 (+ batch)                                  | `// @tg jsonRPC-server`                          |
+| `http-server`                               | HTTP REST                                               | `// @tg http-server`                             |
+| `ws-server`                                 | WebSocket stream transport                              | `// @tg ws-server`                               |
+| `sse-server`                                | SSE server-stream                                       | `// @tg sse-server`                              |
+| `kafka`                                     | Контракт событий Kafka (kafka-pub-go / kafka-sub-go)    | `// @tg kafka`                                   |
+| legacy `kafka-consumer` / `kafka-publisher` | **отклоняются** валидатором — мигрируйте на `@tg kafka` | —                                                |
+| `log` / `trace` / `metrics`                 | Наблюдаемость по интерфейсу                             | `// @tg log`                                     |
+| `http-prefix=<префикс>`                     | Префикс URL                                             | `// @tg http-prefix=api/v1`                      |
+| `swaggerTags=<тег1,тег2>`                   | Теги OpenAPI                                            | `// @tg swaggerTags=users,api`                   |
+| `tagDesc.<тег>=<описание>`                  | Описание тега OpenAPI                                   | `// @tg tagDesc.users=Операции с пользователями` |
+| `tagOmitemptyAll`                           | `omitempty` на все поля request/response                | `// @tg tagOmitemptyAll`                         |
+| `desc=<описание>`                           | Описание интерфейса                                     | `// @tg desc=User management service`            |
 
 REST и JSON-RPC могут жить на одном интерфейсе. Kafka — **отдельный** контракт: не смешивайте с http/jsonrpc/ws/sse/stream.
 
 ### Уровень метода
 
-| Аннотация | Описание | Пример |
-| --------- | -------- | ------ |
-| `http-method=<метод>` | GET, POST, PUT, PATCH, DELETE, OPTIONS | `// @tg http-method=POST` |
-| `stream=server\|client\|bidi` | Направление stream-метода | `// @tg stream=server` |
-| `ws-path=<путь>` / `sse-path=<путь>` | Переопределить путь WS/SSE | `// @tg ws-path=/ws/live` |
-| `kafka-topic=<топик>` | Топик Kafka (`@tg kafka`) | `// @tg kafka-topic=orders.created` |
-| `kafka-key=<аргумент>` | Аргумент → Kafka key | `// @tg kafka-key=orderID` |
-| `kafka-headers=<arg>\|<header>,…` | Аргументы → headers | `// @tg kafka-headers=traceID\|x-trace-id` |
-| `kafka-message=<аргумент>` | Аргумент = тело записи | `// @tg kafka-message=event` |
-| `kafka-codec=<имя>` | Кодек тела | `// @tg kafka-codec=json` |
-| `kafka-acks=<режим>` | noAck / leaderAck / allISRAcks | `// @tg kafka-acks=allISRAcks` |
-| `http-path=<путь>` | URL-путь (`:id` и т.п.) | `// @tg http-path=/users/:id` |
-| `http-success=<код>` | HTTP-код успеха (по умолчанию 200) | `// @tg http-success=201` |
-| `http-args=<arg>\|<ключ>[\|<mode>]` | Query/path; `mode`: `explicit`\|`implicit`\|`body` (default **`body`**) | `// @tg http-args=id\|userId\|explicit` |
-| `http-headers=<arg>\|<заголовок>[\|<mode>]` | Header; тот же `mode` (default **`body`**) | `// @tg http-headers=token\|Authorization\|explicit` |
-| `http-cookies=<arg>\|<cookie>[\|<mode>]` | Cookie; тот же `mode` (default **`body`**) | `// @tg http-cookies=session\|sessionId` |
-| `<код>=<pkg>:<Type>` | HTTP-ошибка метода (коды **400–599**) для OpenAPI/клиентов | `// @tg 404=errs:NotFound` |
-| `http-response=<модуль>:<метод>` | Свой обработчик ответа (Fiber) | `// @tg http-response=handlers:CustomHandler` |
-| `handler=<модуль>:<метод>` | Полностью свой обработчик | `// @tg handler=handlers:CustomHandler` |
-| `requestContentType=<mime>` | MIME запроса (default `application/json`) | `// @tg requestContentType=application/xml` |
-| `responseContentType=<mime>` | MIME ответа | `// @tg responseContentType=application/xml` |
-| `enableInlineSingle` | Inline для одного возвращаемого значения | `// @tg enableInlineSingle` |
-| `http-multipart` | Multipart request/response | `// @tg http-multipart` |
-| `http-part-name=<аргумент>\|<часть>` | Имя части multipart | `// @tg http-part-name=body\|file1` |
-| `http-part-content=<аргумент>\|<mime>` | Content-Type части | `// @tg http-part-content=body\|image/png` |
-| `log-skip=<переменная>` | Не логировать; `request`/`response` — весь атрибут | `// @tg log-skip=password` |
-| `deprecated` | Устаревший метод в OpenAPI | `// @tg deprecated` |
-| `summary=<описание>` | Краткое описание для OpenAPI | `// @tg summary=Creates a new user` |
-| `desc=<описание>` | Описание метода | `// @tg desc=Create user endpoint` |
-| `requestBodyDesc=<описание>` | Описание тела запроса в OpenAPI | `// @tg requestBodyDesc=Payload for user creation` |
-| `swaggerTags=<тег1,тег2>` | Теги OpenAPI (перекрывают интерфейс) | `// @tg swaggerTags=users` |
-| `<переменная>.<аннотация>` | Sub-аннотация аргумента/результата | `// @tg token.required` |
+| Аннотация                                   | Описание                                                                | Пример                                               |
+|---------------------------------------------|-------------------------------------------------------------------------|------------------------------------------------------|
+| `http-method=<метод>`                       | GET, POST, PUT, PATCH, DELETE, OPTIONS                                  | `// @tg http-method=POST`                            |
+| `stream=server\|client\|bidi`               | Направление stream-метода                                               | `// @tg stream=server`                               |
+| `ws-path=<путь>` / `sse-path=<путь>`        | Переопределить путь WS/SSE                                              | `// @tg ws-path=/ws/live`                            |
+| `kafka-topic=<топик>`                       | Топик Kafka (`@tg kafka`)                                               | `// @tg kafka-topic=orders.created`                  |
+| `kafka-key=<аргумент>`                      | Аргумент → Kafka key                                                    | `// @tg kafka-key=orderID`                           |
+| `kafka-headers=<arg>\|<header>,…`           | Аргументы → headers                                                     | `// @tg kafka-headers=traceID\|x-trace-id`           |
+| `kafka-message=<аргумент>`                  | Аргумент = тело записи                                                  | `// @tg kafka-message=event`                         |
+| `kafka-codec=<имя>`                         | Кодек тела                                                              | `// @tg kafka-codec=json`                            |
+| `kafka-acks=<режим>`                        | noAck / leaderAck / allISRAcks                                          | `// @tg kafka-acks=allISRAcks`                       |
+| `http-path=<путь>`                          | URL-путь (`:id` и т.п.)                                                 | `// @tg http-path=/users/:id`                        |
+| `http-success=<код>`                        | HTTP-код успеха (по умолчанию 200)                                      | `// @tg http-success=201`                            |
+| `http-args=<arg>\|<ключ>[\|<mode>]`         | Query/path; `mode`: `explicit`\|`implicit`\|`body` (default **`body`**) | `// @tg http-args=id\|userId\|explicit`              |
+| `http-headers=<arg>\|<заголовок>[\|<mode>]` | Header; тот же `mode` (default **`body`**)                              | `// @tg http-headers=token\|Authorization\|explicit` |
+| `http-cookies=<arg>\|<cookie>[\|<mode>]`    | Cookie; тот же `mode` (default **`body`**)                              | `// @tg http-cookies=session\|sessionId`             |
+| `<код>=<pkg>:<Type>`                        | HTTP-ошибка метода (коды **400–599**) для OpenAPI/клиентов              | `// @tg 404=errs:NotFound`                           |
+| `http-response=<модуль>:<метод>`            | Свой обработчик ответа (Fiber)                                          | `// @tg http-response=handlers:CustomHandler`        |
+| `handler=<модуль>:<метод>`                  | Полностью свой обработчик                                               | `// @tg handler=handlers:CustomHandler`              |
+| `requestContentType=<mime>`                 | MIME запроса (default `application/json`)                               | `// @tg requestContentType=application/xml`          |
+| `responseContentType=<mime>`                | MIME ответа                                                             | `// @tg responseContentType=application/xml`         |
+| `enableInlineSingle`                        | Inline для одного возвращаемого значения                                | `// @tg enableInlineSingle`                          |
+| `http-multipart`                            | Multipart request/response                                              | `// @tg http-multipart`                              |
+| `http-part-name=<аргумент>\|<часть>`        | Имя части multipart                                                     | `// @tg http-part-name=body\|file1`                  |
+| `http-part-content=<аргумент>\|<mime>`      | Content-Type части                                                      | `// @tg http-part-content=body\|image/png`           |
+| `log-skip=<переменная>`                     | Не логировать; `request`/`response` — весь атрибут                      | `// @tg log-skip=password`                           |
+| `deprecated`                                | Устаревший метод в OpenAPI                                              | `// @tg deprecated`                                  |
+| `summary=<описание>`                        | Краткое описание для OpenAPI                                            | `// @tg summary=Creates a new user`                  |
+| `desc=<описание>`                           | Описание метода                                                         | `// @tg desc=Create user endpoint`                   |
+| `requestBodyDesc=<описание>`                | Описание тела запроса в OpenAPI                                         | `// @tg requestBodyDesc=Payload for user creation`   |
+| `swaggerTags=<тег1,тег2>`                   | Теги OpenAPI (перекрывают интерфейс)                                    | `// @tg swaggerTags=users`                           |
+| `<переменная>.<аннотация>`                  | Sub-аннотация аргумента/результата                                      | `// @tg token.required`                              |
 
 ### Уровень поля / параметра
 
 Те же ключи можно задать как sub-аннотации на методе; прямой комментарий на поле/параметре сильнее.
 
-| Аннотация | Описание | Пример |
-| --------- | -------- | ------ |
-| `desc=<описание>` | Описание поля | `// @tg desc=User identifier` |
-| `type=<тип>` | Тип в OpenAPI | `// @tg type=string` |
-| `enums=val1,val2` | Допустимые значения (для голых скаляров; для именованных типов предпочтительны typed const) | `// @tg enums=active,inactive` |
-| `format=<формат>` | uuid, email, date-time, … | `// @tg format=uuid` |
-| `required` | Обязательное поле | `// @tg required` |
-| `example=<значение>` | Пример для документации | `// @tg example=550e8400-...` |
-| `http-part-name=<имя>` | Имя multipart-части (`io.Reader` / `io.ReadCloser`) | `// @tg http-part-name=file1` |
-| `http-part-content=<mime>` | Content-Type части | `// @tg http-part-content=image/png` |
-| `log-skip` | Не логировать поле | `// @tg log-skip` |
+| Аннотация                  | Описание                                                                                    | Пример                               |
+|----------------------------|---------------------------------------------------------------------------------------------|--------------------------------------|
+| `desc=<описание>`          | Описание поля                                                                               | `// @tg desc=User identifier`        |
+| `type=<тип>`               | Тип в OpenAPI                                                                               | `// @tg type=string`                 |
+| `enums=val1,val2`          | Допустимые значения (для голых скаляров; для именованных типов предпочтительны typed const) | `// @tg enums=active,inactive`       |
+| `format=<формат>`          | uuid, email, date-time, …                                                                   | `// @tg format=uuid`                 |
+| `required`                 | Обязательное поле                                                                           | `// @tg required`                    |
+| `example=<значение>`       | Пример для документации                                                                     | `// @tg example=550e8400-...`        |
+| `http-part-name=<имя>`     | Имя multipart-части (`io.Reader` / `io.ReadCloser`)                                         | `// @tg http-part-name=file1`        |
+| `http-part-content=<mime>` | Content-Type части                                                                          | `// @tg http-part-content=image/png` |
+| `log-skip`                 | Не логировать поле                                                                          | `// @tg log-skip`                    |
 
 ## Как аннотации влияют на генераторы
 
 Обзор по семействам (детали — в `tg plugin doc <плагин>`):
 
-| Семейство аннотаций | Кто в первую очередь использует | Что меняется у потребителя |
-| ------------------- | ------------------------------- | -------------------------- |
-| `http-server`, `http-method`/`path`/`prefix`, mapping | server, client-go, client-ts, swagger | REST-маршруты, сигнатуры, OpenAPI paths/parameters |
-| `jsonRPC-server` | server, clients, swagger | RPC-методы `{contract}.{method}`, batch, schemas |
-| `ws-server` / `sse-server`, `stream`, `ws-path`/`sse-path` | server, clients, swagger | Stream endpoints, каналы, события |
-| `kafka`, `kafka-*` | kafka-pub-go, kafka-sub-go | Publisher/subscriber adapters (HTTP-семейство не трогает) |
-| `log` / `metrics` / `trace` | server, clients, kafka | Опции наблюдения (`WithLog` / metrics / OTel) |
-| `security` | swagger, server, clients | Security schemes, bearer/JWKS, token helpers |
-| `summary` / `desc` / `title` / `version` / `servers` / `swaggerTags` / `tagDesc` / `requestBodyDesc` | swagger (и NPM meta у client-ts) | Тексты и группировка OpenAPI / package.json |
-| `404=pkg:Type` и др. HTTP-ошибки | swagger, clients | Документированные/типизированные ошибки |
-| `log-skip`, `tags` (`dumper:hide`, `json:inline`, `form:`) | server/clients (логи и wire), swagger | Payload логов, форма JSON/form, схемы |
-| `handler` / `http-response` | server | Кастомные Fiber-обработчики вместо сгенерированных |
-| NPM-мета (`npmName`, …) | client-ts | Метаданные публикуемого пакета |
+| Семейство аннотаций                                                                                  | Кто в первую очередь использует       | Что меняется у потребителя                                |
+|------------------------------------------------------------------------------------------------------|---------------------------------------|-----------------------------------------------------------|
+| `http-server`, `http-method`/`path`/`prefix`, mapping                                                | server, client-go, client-ts, swagger | REST-маршруты, сигнатуры, OpenAPI paths/parameters        |
+| `jsonRPC-server`                                                                                     | server, clients, swagger              | RPC-методы `{contract}.{method}`, batch, schemas          |
+| `ws-server` / `sse-server`, `stream`, `ws-path`/`sse-path`                                           | server, clients, swagger              | Stream endpoints, каналы, события                         |
+| `kafka`, `kafka-*`                                                                                   | kafka-pub-go, kafka-sub-go            | Publisher/subscriber adapters (HTTP-семейство не трогает) |
+| `log` / `metrics` / `trace`                                                                          | server, clients, kafka                | Опции наблюдения (`WithLog` / metrics / OTel)             |
+| `security`                                                                                           | swagger, server, clients              | Security schemes, bearer/JWKS, token helpers              |
+| `summary` / `desc` / `title` / `version` / `servers` / `swaggerTags` / `tagDesc` / `requestBodyDesc` | swagger (и NPM meta у client-ts)      | Тексты и группировка OpenAPI / package.json               |
+| `404=pkg:Type` и др. HTTP-ошибки                                                                     | swagger, clients                      | Документированные/типизированные ошибки                   |
+| `log-skip`, `tags` (`dumper:hide`, `json:inline`, `form:`)                                           | server/clients (логи и wire), swagger | Payload логов, форма JSON/form, схемы                     |
+| `handler` / `http-response`                                                                          | server                                | Кастомные Fiber-обработчики вместо сгенерированных        |
+| NPM-мета (`npmName`, …)                                                                              | client-ts                             | Метаданные публикуемого пакета                            |
 
 Режимы маппинга `explicit` / `implicit` / `body` (default) меняют и серверный разбор, и клиентские сигнатуры, и OpenAPI parameters — задавайте режим осознанно, а не «по умолчанию body случайно».
 
@@ -268,9 +268,9 @@ REST и JSON-RPC могут жить на одном интерфейсе. Kafka
 - **Opaque-типы** с собственным `MarshalJSON` / `UnmarshalJSON`: внутренние поля не тянутся в wire-схему (в OpenAPI часто «объект без детальной структуры»).
 - **HTTP-ошибки метода:** `// @tg 404=errs:NotFound` (коды 400–599); плюс ошибки, найденные в реализациях/handler.
 - **Mapping modes** на `http-headers` / `http-cookies` / `http-args`:
-  - `explicit` — значение только через указанный HTTP-элемент, без дубля в body;
-  - `implicit` — как explicit на HTTP, часто из middleware/контекста; в клиентах аргумент может быть скрыт;
-  - `body` (default) — тело первично; HTTP-оверлей может переопределить (в т.ч. JSON-RPC context).
+    - `explicit` — значение только через указанный HTTP-элемент, без дубля в body;
+    - `implicit` — как explicit на HTTP, часто из middleware/контекста; в клиентах аргумент может быть скрыт;
+    - `body` (default) — тело первично; HTTP-оверлей может переопределить (в т.ч. JSON-RPC context).
 - **Form-urlencoded:** полям в body нужны явные `form:<name>` в `tags`.
 - **JSON-RPC (кратко):** имя метода `{contract}.{method}` в camelCase; параметры в `params`, результат в `result`; batch — на стороне server/clients.
 
@@ -415,11 +415,11 @@ Method(ctx context.Context, string, int) (string, int, error)
 
 ## Связь с другими плагинами
 
-| Плагин | Роль относительно `astg` |
-| ------ | ------------------------ |
-| `astg-db` | Pre: подставить модель из локальной БД вместо/до разбора |
-| `astg-hook` | Post: сохранить полный снимок после локального разбора |
-| `astg-json` | Экспорт модели в JSON (`tg astg json`) |
-| server / client-* / swagger / kafka-* | Генерация по модели |
+| Плагин                                | Роль относительно `astg`                                 |
+|---------------------------------------|----------------------------------------------------------|
+| `astg-db`                             | Pre: подставить модель из локальной БД вместо/до разбора |
+| `astg-hook`                           | Post: сохранить полный снимок после локального разбора   |
+| `astg-json`                           | Экспорт модели в JSON (`tg astg json`)                   |
+| server / client-* / swagger / kafka-* | Генерация по модели                                      |
 
 Документация: `tg plugin doc <имя>`.

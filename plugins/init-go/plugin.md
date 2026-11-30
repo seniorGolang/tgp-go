@@ -18,12 +18,12 @@
 tg init go --module <имя_модуля> [--out <dir>] [--json-rpc a,b] [--rest c,d]
 ```
 
-| Параметр | Короткая форма | Обязательный | Описание |
-|----------|----------------|--------------|----------|
-| `module` | `-m` | да | Путь/имя Go-модуля (например `myapp`) |
-| `out` | `-o` | нет | Каталог относительно cwd (default — текущий) |
-| `json-rpc` | — | нет | Имена JSON-RPC интерфейсов через запятую |
-| `rest` | — | нет | Имена REST интерфейсов через запятую |
+| Параметр   | Короткая форма | Обязательный | Описание                                     |
+|------------|----------------|--------------|----------------------------------------------|
+| `module`   | `-m`           | да           | Путь/имя Go-модуля (например `myapp`)        |
+| `out`      | `-o`           | нет          | Каталог относительно cwd (default — текущий) |
+| `json-rpc` | —              | нет          | Имена JSON-RPC интерфейсов через запятую     |
+| `rest`     | —              | нет          | Имена REST интерфейсов через запятую         |
 
 Если не указать ни `--json-rpc`, ни `--rest` — один JSON-RPC контракт `Some`.
 
@@ -33,37 +33,37 @@ tg init go --module <имя_модуля> [--out <dir>] [--json-rpc a,b] [--rest
 
 ### Матрица флагов
 
-| Флаги | Результат |
-|-------|-----------|
-| только `--json-rpc users,orders` | контракты с заглушкой `Do` на каждый |
-| только `--rest users` | CRUD-контракты + `contracts/dto/` + stubs |
-| оба | оба семейства |
-| ни одного | один JSON-RPC `Some` |
-| после записи шаблонов | `go generate ./...` → `internal/transport/`, OpenAPI; `go mod tidy` |
+| Флаги                            | Результат                                                           |
+|----------------------------------|---------------------------------------------------------------------|
+| только `--json-rpc users,orders` | контракты с заглушкой `Do` на каждый                                |
+| только `--rest users`            | CRUD-контракты + `contracts/dto/` + stubs                           |
+| оба                              | оба семейства                                                       |
+| ни одного                        | один JSON-RPC `Some`                                                |
+| после записи шаблонов            | `go generate ./...` → `internal/transport/`, OpenAPI; `go mod tidy` |
 
 ### Структура после generate
 
-| Путь | Владение |
-|------|----------|
-| `go.mod`, `.golangci.yml`, `.gitignore` | проект / tooling |
-| `contracts/`, `contracts/tg.go` | **редактируете** (API) |
-| `contracts/dto/` | только при REST scaffold; редактируете |
-| `internal/services/` | **редактируете** (вместо NotImplemented) |
-| `internal/transport/` | **только регенерация** |
-| `api/swagger.json` | **только регенерация** |
-| `internal/config/` | runtime config (`SHUTDOWN_TIMEOUT` и др.) |
-| `cmd/<module>/main.go` | точка входа приложения |
-| `pkg/errs/` | ошибки JSON-RPC/HTTP |
+| Путь                                    | Владение                                  |
+|-----------------------------------------|-------------------------------------------|
+| `go.mod`, `.golangci.yml`, `.gitignore` | проект / tooling                          |
+| `contracts/`, `contracts/tg.go`         | **редактируете** (API)                    |
+| `contracts/dto/`                        | только при REST scaffold; редактируете    |
+| `internal/services/`                    | **редактируете** (вместо NotImplemented)  |
+| `internal/transport/`                   | **только регенерация**                    |
+| `api/swagger.json`                      | **только регенерация**                    |
+| `internal/config/`                      | runtime config (`SHUTDOWN_TIMEOUT` и др.) |
+| `cmd/<module>/main.go`                  | точка входа приложения                    |
+| `pkg/errs/`                             | ошибки JSON-RPC/HTTP                      |
 
 ## Аннотации и их влияние
 
 Плагин сам кладёт стартовые `@tg` на scaffold-контракты (JSON-RPC и/или REST). Дальнейшие аннотации вы пишете сами; init-go их не «интерпретирует» повторно.
 
-| Что в scaffold | Зачем |
-|----------------|-------|
+| Что в scaffold                       | Зачем                                           |
+|--------------------------------------|-------------------------------------------------|
 | `@tg jsonRPC-server` / `http-server` | чтобы `server` и `swagger` что-то сгенерировали |
-| `contracts/tg.go` | метаданные + `go:generate` цепочка |
-| CRUD / `Do` stubs | временные методы, не финальный домен |
+| `contracts/tg.go`                    | метаданные + `go:generate` цепочка              |
+| CRUD / `Do` stubs                    | временные методы, не финальный домен            |
 
 Полный синтаксис: `tg plugin doc astg`. Правка API — skill `tgp-contracts`, затем снова generate.
 
@@ -107,10 +107,10 @@ tg init go -m some -o my-service --json-rpc some --rest example
 
 ## Связь с другими плагинами
 
-| Плагин | Связь |
-|--------|-------|
-| `server` | генерирует `internal/transport/` |
-| `swagger` | стартовый OpenAPI |
-| `tgp-contracts` | развитие API после scaffold |
-| `client-go` / `client-ts` | по мере появления потребителей |
-| Kafka-плагины | добавляются отдельно, init их не создаёт |
+| Плагин                    | Связь                                    |
+|---------------------------|------------------------------------------|
+| `server`                  | генерирует `internal/transport/`         |
+| `swagger`                 | стартовый OpenAPI                        |
+| `tgp-contracts`           | развитие API после scaffold              |
+| `client-go` / `client-ts` | по мере появления потребителей           |
+| Kafka-плагины             | добавляются отдельно, init их не создаёт |

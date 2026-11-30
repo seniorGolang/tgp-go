@@ -14,9 +14,35 @@ func (r *ClientRenderer) RenderForm() (err error) {
 	file := tsg.NewFile()
 	file.Line()
 	file.Add(renderFormParseHelpers())
+	file.Add(renderCookieSanitizeHelper())
 	file.Line()
 	err = file.Save(path.Join(r.outDir, "form.ts"))
 	return
+}
+
+// renderCookieSanitizeHelper — значения cookie уходят на сервер сырыми байтами
+// (Go httpReq.AddCookie / http.Cookie): encodeURIComponent искажал + / =.
+// Отбрасываются только символы, недопустимые в cookie-value.
+func renderCookieSanitizeHelper() (stmt *tsg.Statement) {
+
+	stmt = tsg.NewStatement()
+	stmt.Export().Func("sanitizeCookieValue")
+	stmt.Params(func(pg *tsg.Group) {
+		pg.Add(tsg.NewStatement().ID("value").Colon().ID(typeString))
+	})
+	stmt.Colon().ID(typeString)
+	stmt.Block(func(bg *tsg.Group) {
+		bg.Add(tsg.NewStatement().Var("out").Op("=").Lit("").Semicolon())
+		bg.Add(tsg.NewStatement().ForOf("ch", "value", func(fg *tsg.Group) {
+			fg.Add(tsg.NewStatement().If(tsg.NewStatement().ID("ch").Op("===").Lit("\r").Op("||").ID("ch").Op("===").Lit("\n").Op("||").ID("ch").Op("===").Lit(";"), func(ig *tsg.Group) {
+				ig.Add(tsg.NewStatement().ID("continue").Semicolon())
+			}))
+			fg.Add(tsg.NewStatement().ID("out").Op("+=").ID("ch").Semicolon())
+		}).Semicolon())
+		bg.Add(tsg.NewStatement().Return(tsg.NewStatement().ID("out")).Semicolon())
+	})
+	stmt.Line()
+	return stmt
 }
 
 func renderFormParseHelpers() (stmt *tsg.Statement) {
@@ -59,10 +85,11 @@ func renderFormParseHelpers() (stmt *tsg.Statement) {
 		pg.Add(tsg.NewStatement().ID("val").Colon().ID(typeString).Op("|").ID("null"))
 		pg.Add(tsg.NewStatement().ID("kind").Colon().Lit(typeString).Op("|").Lit(typeNumber).Op("|").Lit(typeBoolean).Op("|").Lit("json"))
 	})
-	csv.Colon().Add(tsg.TypeFromString("(string | number | boolean | unknown)[] | undefined"))
+	csv.Colon().Add(tsg.TypeFromString("(string | number | boolean | unknown)[]"))
 	csv.Block(func(bg *tsg.Group) {
+		// null — пустой список (Go-клиент даёт пустой слайс), не undefined.
 		bg.Add(tsg.NewStatement().If(tsg.NewStatement().ID("val").Op("==").ID("null"), func(ig *tsg.Group) {
-			ig.Add(tsg.NewStatement().Return(tsg.NewStatement().ID(typeUndefined)).Semicolon())
+			ig.Add(tsg.NewStatement().Return(tsg.NewStatement().Index(nil)).Semicolon())
 		}))
 		bg.Add(tsg.NewStatement().Const("out").Colon().Add(tsg.TypeFromString("(string | number | boolean | unknown)[]")).Op("=").Index(nil).Semicolon())
 		bg.Add(tsg.NewStatement().ForOf("part", "val.split(',')", func(fg *tsg.Group) {
@@ -70,13 +97,17 @@ func renderFormParseHelpers() (stmt *tsg.Statement) {
 			fg.Add(tsg.NewStatement().If(tsg.NewStatement().ID("elemStr").Op("===").Lit(""), func(ig *tsg.Group) {
 				ig.Add(tsg.NewStatement().ID("continue").Semicolon())
 			}))
-			fg.Add(tsg.NewStatement().Const("elem").Op("=").ID("parseFormValue").Call(tsg.NewStatement().ID("elemStr"), tsg.NewStatement().ID("kind")).Semicolon())
+			// Нечисловой элемент — ошибка, как в Go-клиенте: подмена нулём
+			// расходила повреждённые ID в бизнес-логику.
 			fg.Add(tsg.NewStatement().If(tsg.NewStatement().ID("kind").Op("===").Lit(typeNumber), func(ig *tsg.Group) {
-				ig.Add(tsg.NewStatement().ID("out").Dot("push").Call(
-					tsg.NewStatement().Typeof(tsg.NewStatement().ID("elem"), typeNumber).Op("?").ID("elem").Op(":").Lit(0),
-				).Semicolon())
+				ig.Add(tsg.NewStatement().Const("n").Op("=").ID("Number").Call(tsg.NewStatement().ID("elemStr")).Semicolon())
+				ig.Add(tsg.NewStatement().If(tsg.NewStatement().ID("Number").Dot("isNaN").Call(tsg.NewStatement().ID("n")), func(tg *tsg.Group) {
+					tg.Add(tsg.NewStatement().Throw(tsg.NewStatement().New("Error").Call(tsg.NewStatement().Lit("invalid element: ").Op("+").ID("elemStr"))))
+				}))
+				ig.Add(tsg.NewStatement().ID("out").Dot("push").Call(tsg.NewStatement().ID("n")).Semicolon())
 				ig.Add(tsg.NewStatement().ID("continue").Semicolon())
 			}))
+			fg.Add(tsg.NewStatement().Const("elem").Op("=").ID("parseFormValue").Call(tsg.NewStatement().ID("elemStr"), tsg.NewStatement().ID("kind")).Semicolon())
 			fg.Add(tsg.NewStatement().If(tsg.NewStatement().ID("kind").Op("===").Lit(typeBoolean), func(ig *tsg.Group) {
 				ig.Add(tsg.NewStatement().ID("out").Dot("push").Call(tsg.NewStatement().ID("elem").Op("===").ID("true")).Semicolon())
 				ig.Add(tsg.NewStatement().ID("continue").Semicolon())

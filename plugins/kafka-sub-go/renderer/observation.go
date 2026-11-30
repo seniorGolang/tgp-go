@@ -88,11 +88,14 @@ func (r *Renderer) writeDecodeRecord(group *Group, metrics bool, log bool, contr
 	r.writeDecode(group, metrics, log, contract, method, topic)
 	group.If(Err().Op("!=").Nil()).BlockFunc(func(skipGroup *Group) {
 		// Poison pill: декодирование детерминировано — те же байты дадут ту же
-		// ошибку, попытки ничего не изменят. Запись логируется и пропускается,
-		// батч продолжается, Run не останавливается.
+		// ошибку, попытки ничего не изменят. Запись логируется и пропускается
+		// детерминированно: err сбрасывается до continue, иначе named-return
+		// делает исход зависящим от содержимого батча (падение Run или потеря
+		// записи с коммитом поверх пропущенного).
 		if log {
 			skipGroup.Id("client").Dot("logSkippedRecord").Call(Lit(topic), Id("record"), Err())
 		}
+		skipGroup.Err().Op("=").Nil()
 		skipGroup.Continue()
 	})
 }

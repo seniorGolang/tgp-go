@@ -21,11 +21,11 @@ tg server -o transport
 tg server --out transport --contracts-dir=contracts --contracts=UserService,OrderService
 ```
 
-| Параметр | Короткая форма | Обязательный | Описание |
-|----------|----------------|--------------|----------|
-| `out` | `-o` | да | Каталог сгенерированного пакета (например `transport`) |
-| `contracts-dir` | — | нет | Каталог контрактов относительно корня проекта (по умолчанию `contracts`) |
-| `contracts` | — | нет | Имена контрактов через запятую; без фильтра — все HTTP-семейства |
+| Параметр        | Короткая форма | Обязательный | Описание                                                                 |
+|-----------------|----------------|--------------|--------------------------------------------------------------------------|
+| `out`           | `-o`           | да           | Каталог сгенерированного пакета (например `transport`)                   |
+| `contracts-dir` | —              | нет          | Каталог контрактов относительно корня проекта (по умолчанию `contracts`) |
+| `contracts`     | —              | нет          | Имена контрактов через запятую; без фильтра — все HTTP-семейства         |
 
 Фильтр `--contracts` режет копию модели у генератора. Полный snapshot в локальной БД astg не урезается.
 
@@ -33,30 +33,30 @@ tg server --out transport --contracts-dir=contracts --contracts=UserService,Orde
 
 ### Матрица: аннотации → артефакты
 
-| На контракте | Появится |
-|--------------|----------|
-| `http-server` | REST handlers и маршруты Fiber |
-| `jsonRPC-server` | RPC endpoint + batch (`POST /` и scoped mounts по `http-prefix`) |
-| оба | одна реализация сервиса на обоих транспортах |
-| `ws-server` + `stream=…` | WebSocket endpoint (multiplex JSON-RPC stream) |
-| `sse-server` + `stream=server` | SSE POST endpoint (`text/event-stream`) |
-| `kafka` | ничего (другой плагин) |
-| `log` / `metrics` / `trace` | методы `WithLog` / `WithMetrics` / `WithTrace` на сервере |
-| `security` с `http:bearer` | опция `Auth(...)`, subject в `srvctx.GetSubject` |
+| На контракте                   | Появится                                                         |
+|--------------------------------|------------------------------------------------------------------|
+| `http-server`                  | REST handlers и маршруты Fiber                                   |
+| `jsonRPC-server`               | RPC endpoint + batch (`POST /` и scoped mounts по `http-prefix`) |
+| оба                            | одна реализация сервиса на обоих транспортах                     |
+| `ws-server` + `stream=…`       | WebSocket endpoint (multiplex JSON-RPC stream)                   |
+| `sse-server` + `stream=server` | SSE POST endpoint (`text/event-stream`)                          |
+| `kafka`                        | ничего (другой плагин)                                           |
+| `log` / `metrics` / `trace`    | методы `WithLog` / `WithMetrics` / `WithTrace` на сервере        |
+| `security` с `http:bearer`     | опция `Auth(...)`, subject в `srvctx.GetSubject`                 |
 
 ### Ключевые файлы и API
 
 В `--out` появляется Go-пакет (имена зависят от проекта), которым вы пользуетесь:
 
-| Поверхность | Назначение |
-|-------------|------------|
-| `New(log, options...)` | конструктор `*Server` |
-| `{Contract}(impl)` | Option: регистрация реализации (имя = имя интерфейса) |
-| `Fiber()` | `*fiber.App` для `Listen` |
-| `WithLog` / `WithMetrics` / `WithTrace` | observability (если аннотации есть) |
+| Поверхность                                   | Назначение                                              |
+|-----------------------------------------------|---------------------------------------------------------|
+| `New(log, options...)`                        | конструктор `*Server`                                   |
+| `{Contract}(impl)`                            | Option: регистрация реализации (имя = имя интерфейса)   |
+| `Fiber()`                                     | `*fiber.App` для `Listen`                               |
+| `WithLog` / `WithMetrics` / `WithTrace`       | observability (если аннотации есть)                     |
 | `Shutdown()` / `ShutdownWithTimeout(timeout)` | graceful stop HTTP + metrics (`Shutdown` = default 30s) |
-| `ServeHealth` / `ServeMetrics` | отдельные HTTP-серверы |
-| `{Contract}().WithErrorHandler` | кастом ошибок REST (только при `http-server`) |
+| `ServeHealth` / `ServeMetrics`                | отдельные HTTP-серверы                                  |
+| `{Contract}().WithErrorHandler`               | кастом ошибок REST (только при `http-server`)           |
 
 Перед генерацией старые сгенерированные файлы в каталоге очищаются по маркеру Tool Gateway.
 
@@ -66,33 +66,33 @@ tg server --out transport --contracts-dir=contracts --contracts=UserService,Orde
 
 ### Транспорт и маршруты
 
-| Аннотация | Уровень | Эффект на server |
-|-----------|---------|------------------|
-| `http-server` | iface | REST handlers; нужны `http-method` / `http-path` на методах |
-| `jsonRPC-server` | iface | JSON-RPC: метод `{contract}.{method}` (camelCase); batch |
-| `http-prefix` | пакет / iface | префикс путей REST и mount JSON-RPC; batch ещё на `POST /` |
-| `http-method`, `http-path` | method | маршрут Fiber; `:param` → path args |
-| `ws-server` | iface | WS upgrade endpoint |
-| `sse-server` | iface | SSE endpoint |
-| `stream=server\|client\|bidi` | method | направление потока; для SSE обычно `server` |
-| `ws-path` / `sse-path` | method | путь stream-endpoint (с `:param`) |
-| `http-success` | method | HTTP-код успешного REST-ответа |
-| `requestContentType` / `responseContentType` | method | Content-Type тела |
-| `http-multipart`, `http-part-name`, `http-part-content` | method / arg | multipart вместо одного raw body |
-| `enableInlineSingle` | method | одно возвращаемое значение без обёртки-объекта в wire |
-| `log` / `metrics` / `trace` | пакет / iface | доступны `WithLog` / `WithMetrics` / `WithTrace` |
-| `log-skip` | arg / result / sub | поле не пишется в viewer-логи |
-| `security` (`http:bearer…`) | пакет | включает runtime `Auth`; JWKS через RFC 8414 или `\|jwks=` |
+| Аннотация                                               | Уровень            | Эффект на server                                            |
+|---------------------------------------------------------|--------------------|-------------------------------------------------------------|
+| `http-server`                                           | iface              | REST handlers; нужны `http-method` / `http-path` на методах |
+| `jsonRPC-server`                                        | iface              | JSON-RPC: метод `{contract}.{method}` (camelCase); batch    |
+| `http-prefix`                                           | пакет / iface      | префикс путей REST и mount JSON-RPC; batch ещё на `POST /`  |
+| `http-method`, `http-path`                              | method             | маршрут Fiber; `:param` → path args                         |
+| `ws-server`                                             | iface              | WS upgrade endpoint                                         |
+| `sse-server`                                            | iface              | SSE endpoint                                                |
+| `stream=server\|client\|bidi`                           | method             | направление потока; для SSE обычно `server`                 |
+| `ws-path` / `sse-path`                                  | method             | путь stream-endpoint (с `:param`)                           |
+| `http-success`                                          | method             | HTTP-код успешного REST-ответа                              |
+| `requestContentType` / `responseContentType`            | method             | Content-Type тела                                           |
+| `http-multipart`, `http-part-name`, `http-part-content` | method / arg       | multipart вместо одного raw body                            |
+| `enableInlineSingle`                                    | method             | одно возвращаемое значение без обёртки-объекта в wire       |
+| `log` / `metrics` / `trace`                             | пакет / iface      | доступны `WithLog` / `WithMetrics` / `WithTrace`            |
+| `log-skip`                                              | arg / result / sub | поле не пишется в viewer-логи                               |
+| `security` (`http:bearer…`)                             | пакет              | включает runtime `Auth`; JWKS через RFC 8414 или `\|jwks=`  |
 
 ### Режимы `http-headers` / `http-cookies` / `http-args`
 
 Формат: `arg|key` или `arg|key|mode`. Mode: `explicit` | `implicit` | `body` (default `body`).
 
-| Mode | На сервере |
-|------|------------|
-| `explicit` | значение читается/пишется только через header/cookie/query/path, в тело не дублируется |
-| `implicit` | как explicit на wire; значение часто из middleware/контекста (клиенты могут скрыть аргумент) |
-| `body` | основное значение в теле; mapping — overlay/override (в JSON-RPC batch — через snapshot overlay в context) |
+| Mode       | На сервере                                                                                                 |
+|------------|------------------------------------------------------------------------------------------------------------|
+| `explicit` | значение читается/пишется только через header/cookie/query/path, в тело не дублируется                     |
+| `implicit` | как explicit на wire; значение часто из middleware/контекста (клиенты могут скрыть аргумент)               |
+| `body`     | основное значение в теле; mapping — overlay/override (в JSON-RPC batch — через snapshot overlay в context) |
 
 Для **SSE** headers/cookies/args берутся из HTTP-запроса метода. Для **WS** — из upgrade (connection-scoped на весь multiplex). Браузерный клиент может дублировать headers в query — сервер читает query как fallback.
 
@@ -109,12 +109,12 @@ tg server --out transport --contracts-dir=contracts --contracts=UserService,Orde
 
 ### Файлы и multipart
 
-| Контракт | Поведение сервера |
-|----------|-------------------|
-| один `io.Reader` | тело запроса потоком |
-| один `io.ReadCloser` | тело ответа потоком |
-| несколько reader/closer или `http-multipart` | `multipart/form-data` |
-| несколько `io.Reader` в multipart | **строго по порядку** частей до EOF; параллель/чтение «вперёд» — ошибка |
+| Контракт                                     | Поведение сервера                                                       |
+|----------------------------------------------|-------------------------------------------------------------------------|
+| один `io.Reader`                             | тело запроса потоком                                                    |
+| один `io.ReadCloser`                         | тело ответа потоком                                                     |
+| несколько reader/closer или `http-multipart` | `multipart/form-data`                                                   |
+| несколько `io.Reader` в multipart            | **строго по порядку** частей до EOF; параллель/чтение «вперёд» — ошибка |
 
 `io.Reader` / `io.ReadCloser` допустимы только при `http-server`.
 
@@ -133,25 +133,25 @@ if err := srv.Fiber().Listen(":8080"); err != nil {
 
 ### Опции `New`
 
-| Option | Когда / что |
-|--------|-------------|
-| `{Contract}(impl)` | регистрация реализации |
-| `Service(svc)` | произвольный `ServiceRoute` |
-| `SetFiberCfg` | конфиг Fiber (`Immutable`, `StreamRequestBody` и др. форсируются) |
-| `SetReadBufferSize` / `SetWriteBufferSize` / `MaxBodySize` | буферы и лимит тела |
-| `ReadTimeout` / `WriteTimeout` | таймауты |
-| `MaxBatchSize` / `MaxBatchWorkers` | JSON-RPC batch (default 100 / 10) |
-| `MaxOpenStreams(n)` | WS: лимит multiplex stream на соединение (default 64) |
-| `MaxWSConnections(n)` | WS: лимит соединений (default **512**; `0` = без лимита); при насыщении `503` до upgrade |
-| `MaxSSEConnections(n)` | SSE: лимит соединений (default **512**; `0` = off); `503` до parse/stream |
-| `MaxWSMessageSize` | лимит размера WS-кадра |
-| `StreamWriteTimeout` | write deadline для stream |
-| `SetSSEHeartbeat` | heartbeat SSE |
-| `MaxClientIDs(n)` | cardinality `client_id` после normalize (default 64; `0` = off → overflow `other`) |
-| `DurationBuckets` / `LatencyBuckets` | бакеты гистограмм **до** `WithMetrics()` |
-| `WithRequestID` / `WithHeader` | request metadata |
-| `Auth(opts...)` | bearer JWT fail-closed |
-| `Use(...)` | Fiber middleware |
+| Option                                                     | Когда / что                                                                              |
+|------------------------------------------------------------|------------------------------------------------------------------------------------------|
+| `{Contract}(impl)`                                         | регистрация реализации                                                                   |
+| `Service(svc)`                                             | произвольный `ServiceRoute`                                                              |
+| `SetFiberCfg`                                              | конфиг Fiber (`Immutable`, `StreamRequestBody` и др. форсируются)                        |
+| `SetReadBufferSize` / `SetWriteBufferSize` / `MaxBodySize` | буферы и лимит тела                                                                      |
+| `ReadTimeout` / `WriteTimeout`                             | таймауты                                                                                 |
+| `MaxBatchSize` / `MaxBatchWorkers`                         | JSON-RPC batch (default 100 / 10)                                                        |
+| `MaxOpenStreams(n)`                                        | WS: лимит multiplex stream на соединение (default 64)                                    |
+| `MaxWSConnections(n)`                                      | WS: лимит соединений (default **512**; `0` = без лимита); при насыщении `503` до upgrade |
+| `MaxSSEConnections(n)`                                     | SSE: лимит соединений (default **512**; `0` = off); `503` до parse/stream                |
+| `MaxWSMessageSize`                                         | лимит размера WS-кадра                                                                   |
+| `StreamWriteTimeout`                                       | write deadline для stream                                                                |
+| `SetSSEHeartbeat`                                          | heartbeat SSE                                                                            |
+| `MaxClientIDs(n)`                                          | cardinality `client_id` после normalize (default 64; `0` = off → overflow `other`)       |
+| `DurationBuckets` / `LatencyBuckets`                       | бакеты гистограмм **до** `WithMetrics()`                                                 |
+| `WithRequestID` / `WithHeader`                             | request metadata                                                                         |
+| `Auth(opts...)`                                            | bearer JWT fail-closed                                                                   |
+| `Use(...)`                                                 | Fiber middleware                                                                         |
 
 ### Auth
 
@@ -216,15 +216,15 @@ _ = srv.ServeMetrics(log, "/metrics", ":9090")
 
 ### Streams (WS / SSE)
 
-| Аспект | WS | SSE |
-|--------|----|-----|
-| Контракт | `ws-server` + `stream=…` | `sse-server` + `stream=server` |
-| Соединение | одно upgrade, multiplex RPC-stream | один HTTP-запрос на server-stream |
-| Лимит соединений | `MaxWSConnections` (512 / `0`) | `MaxSSEConnections` (512 / `0`) |
-| Лимит stream | `MaxOpenStreams` (64 на соединение) | — |
-| Размер / deadline | `MaxWSMessageSize`, `StreamWriteTimeout` | `StreamWriteTimeout`, `SetSSEHeartbeat` |
-| Headers/args | из upgrade, connection-scoped | из HTTP-запроса метода |
-| Wire | JSON-RPC notifications `$/stream`, `$/stream.end`, `$/cancel` | `text/event-stream` |
+| Аспект            | WS                                                            | SSE                                     |
+|-------------------|---------------------------------------------------------------|-----------------------------------------|
+| Контракт          | `ws-server` + `stream=…`                                      | `sse-server` + `stream=server`          |
+| Соединение        | одно upgrade, multiplex RPC-stream                            | один HTTP-запрос на server-stream       |
+| Лимит соединений  | `MaxWSConnections` (512 / `0`)                                | `MaxSSEConnections` (512 / `0`)         |
+| Лимит stream      | `MaxOpenStreams` (64 на соединение)                           | —                                       |
+| Размер / deadline | `MaxWSMessageSize`, `StreamWriteTimeout`                      | `StreamWriteTimeout`, `SetSSEHeartbeat` |
+| Headers/args      | из upgrade, connection-scoped                                 | из HTTP-запроса метода                  |
+| Wire              | JSON-RPC notifications `$/stream`, `$/stream.end`, `$/cancel` | `text/event-stream`                     |
 
 Повторный JSON-RPC `id` среди открытых stream → ошибка duplicate stream id. Переполнение per-stream incoming buffer закрывает этот stream, сессия остальных продолжается.
 
@@ -298,10 +298,10 @@ _ = srv.ShutdownWithTimeout(10 * time.Second)
 
 ## Связь с другими плагинами
 
-| Плагин | Связь |
-|--------|-------|
-| `astg` / `astg-json` | модель контрактов; проверка resolved annotations |
-| `init-go` | scaffold с первым `transport/` |
-| `client-go` / `client-ts` | совместимые клиенты по тем же аннотациям |
-| `swagger` | OpenAPI по HTTP-семейству |
-| `kafka-pub-go` / `kafka-sub-go` | события Kafka (не Fiber) |
+| Плагин                          | Связь                                            |
+|---------------------------------|--------------------------------------------------|
+| `astg` / `astg-json`            | модель контрактов; проверка resolved annotations |
+| `init-go`                       | scaffold с первым `transport/`                   |
+| `client-go` / `client-ts`       | совместимые клиенты по тем же аннотациям         |
+| `swagger`                       | OpenAPI по HTTP-семейству                        |
+| `kafka-pub-go` / `kafka-sub-go` | события Kafka (не Fiber)                         |

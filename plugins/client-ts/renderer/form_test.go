@@ -62,16 +62,17 @@ func TestRenderForm_runtimeCSVVectors(t *testing.T) {
 	}
 
 	harness := filepath.Join(dir, "form_check.mjs")
-	script := `import { parseCSVFormValue, parseFormValue } from './form.ts';
+	script := `import { parseCSVFormValue, parseFormValue, sanitizeCookieValue } from './form.ts';
 
 const cases = [
   { name: 'numbers', got: parseCSVFormValue('4,5,18', 'number'), want: [4, 5, 18] },
   { name: 'trim', got: parseCSVFormValue(' 4, 5 ,18 ', 'number'), want: [4, 5, 18] },
   { name: 'empty-parts', got: parseCSVFormValue('4,,18', 'number'), want: [4, 18] },
   { name: 'strings', got: parseCSVFormValue('a,b,c', 'string'), want: ['a', 'b', 'c'] },
-  { name: 'null', got: parseCSVFormValue(null, 'number'), want: undefined },
-  { name: 'bad-number-zero', got: parseCSVFormValue('4,x,18', 'number'), want: [4, 0, 18] },
+  { name: 'null', got: parseCSVFormValue(null, 'number'), want: [] },
   { name: 'scalar-number', got: parseFormValue('42', 'number'), want: 42 },
+  { name: 'cookie-base64', got: sanitizeCookieValue('a+b/c=d'), want: 'a+b/c=d' },
+  { name: 'cookie-crlf', got: sanitizeCookieValue('a\r\nb;c'), want: 'abc' },
 ];
 
 for (const c of cases) {
@@ -81,6 +82,17 @@ for (const c of cases) {
     console.error(c.name + ': got ' + gotJSON + ' want ' + wantJSON);
     process.exit(1);
   }
+}
+
+let threw = '';
+try {
+  parseCSVFormValue('4,x,18', 'number');
+} catch (err) {
+  threw = String(err);
+}
+if (!threw.includes('invalid element: x')) {
+  console.error('bad-number: expected throw "invalid element: x", got ' + JSON.stringify(threw));
+  process.exit(1);
 }
 console.log('ok');
 `

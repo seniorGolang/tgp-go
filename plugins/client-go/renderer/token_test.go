@@ -236,6 +236,7 @@ func TestRenderClient_App2AppDefaultAuth(t *testing.T) {
 		"&oauth2.Transport{",
 		"cli.tokenSrc != nil",
 		"token.Resource",
+		"token.BaseTransport(tokenBase)",
 		"token.JWTBearer",
 		"token.Exchange",
 		"cli.wireResourceAuth()",

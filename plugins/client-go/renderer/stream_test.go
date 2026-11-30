@@ -410,3 +410,126 @@ func TestRenderStreamSSE_StatusDropAndPreAckError(t *testing.T) {
 		t.Fatalf("clean EOF before ack must reach errCh:\n%s", source)
 	}
 }
+
+// TestRenderServiceClient_SSEChannelOnlyStartsReaderImmediately — стрим
+// «только канал» не ждёт ack-кадра: единственный кадр с верхнеуровневым id —
+// финал, reader обязан стартовать сразу после 200 OK.
+func TestRenderServiceClient_SSEChannelOnlyStartsReaderImmediately(t *testing.T) {
+
+	project := &model.Project{
+		ModulePath: "example",
+		Types:      map[string]*model.Type{},
+		Contracts: []*model.Contract{
+			{
+				Name:    "Live",
+				PkgPath: "example/live",
+				Annotations: tags.DocTags{
+					model.TagServerSSE:  "",
+					model.TagHTTPPrefix: "api/v1",
+				},
+				Methods: []*model.Method{
+					{
+						Name: "Subscribe",
+						Annotations: tags.DocTags{
+							model.TagStream:  model.StreamModeServer,
+							model.TagSSEPath: "/sse/live/subscribe",
+						},
+						Args: []*model.Variable{
+							{Name: "ctx", TypeID: "context:Context"},
+							{Name: "symbol", TypeID: "string"},
+						},
+						Results: []*model.Variable{
+							{Name: "ticks", ChanOf: &model.TypeRef{TypeID: "string"}, ChanDirection: 2},
+							{Name: "err", TypeID: "error"},
+						},
+					},
+				},
+			},
+		},
+	}
+	dir := filepath.Join(t.TempDir(), "client")
+	renderer := NewClientRenderer(project, dir, "example", "client")
+	if err := renderer.RenderPathHelpers(); err != nil {
+		t.Fatalf("RenderPathHelpers: %v", err)
+	}
+	if err := renderer.RenderStreamHelpers(); err != nil {
+		t.Fatalf("RenderStreamHelpers: %v", err)
+	}
+	if err := renderer.RenderServiceClient(project.Contracts[0]); err != nil {
+		t.Fatalf("RenderServiceClient: %v", err)
+	}
+	source := mustRead(t, filepath.Join(dir, "live-client.go"))
+	for _, fragment := range []string{"acked", "SSE stream ended before ack", "abortStream"} {
+		if strings.Contains(source, fragment) {
+			t.Fatalf("channel-only SSE must not wait for ack, found %q:\n%s", fragment, source)
+		}
+	}
+	if !strings.Contains(source, "scanner := bufio.NewScanner(response.Body)") {
+		t.Fatalf("reader must start right after 200 OK:\n%s", source)
+	}
+}
+
+// TestRenderServiceClient_WSWriteDeadlineAndReadLimit — WS-клиент ставит
+// write deadline перед каждой записью и ограничивает размер кадров после
+// диала; терминальная ошибка стрима попадает в лог.
+func TestRenderServiceClient_WSWriteDeadlineAndReadLimit(t *testing.T) {
+
+	project := &model.Project{
+		ModulePath: "example",
+		Types:      map[string]*model.Type{},
+		Contracts: []*model.Contract{
+			{
+				Name:    "Live",
+				PkgPath: "example/live",
+				Annotations: tags.DocTags{
+					model.TagServerWS: "",
+					model.TagWSPath:   "/ws/live",
+				},
+				Methods: []*model.Method{
+					{
+						Name: "Subscribe",
+						Annotations: tags.DocTags{
+							model.TagStream: model.StreamModeServer,
+						},
+						Args: []*model.Variable{
+							{Name: "ctx", TypeID: "context:Context"},
+							{Name: "symbol", TypeID: "string"},
+						},
+						Results: []*model.Variable{
+							{Name: "ticks", ChanOf: &model.TypeRef{TypeID: "string"}, ChanDirection: 2},
+							{Name: "err", TypeID: "error"},
+						},
+					},
+				},
+			},
+		},
+	}
+	dir := filepath.Join(t.TempDir(), "client")
+	renderer := NewClientRenderer(project, dir, "example", "client")
+	if err := renderer.RenderPathHelpers(); err != nil {
+		t.Fatalf("RenderPathHelpers: %v", err)
+	}
+	if err := renderer.RenderStreamHelpers(); err != nil {
+		t.Fatalf("RenderStreamHelpers: %v", err)
+	}
+	if err := renderer.RenderServiceClient(project.Contracts[0]); err != nil {
+		t.Fatalf("RenderServiceClient: %v", err)
+	}
+	if err := renderer.RenderClient(); err != nil {
+		t.Fatalf("RenderClient: %v", err)
+	}
+	source := mustRead(t, filepath.Join(dir, "live-client.go"))
+	for _, fragment := range []string{
+		"conn.SetReadLimit(int64(cli.maxSSEEventSize))",
+		"conn.SetWriteDeadline(time.Now().Add(wsWriteTimeout))",
+		`slog.ErrorContext(ctx, "websocket stream terminated with error"`,
+	} {
+		if !strings.Contains(source, fragment) {
+			t.Fatalf("WS client missing %q:\n%s", fragment, source)
+		}
+	}
+	clientSource := mustRead(t, filepath.Join(dir, "client.go"))
+	if !strings.Contains(clientSource, "var wsWriteTimeout = time.Second * 10") {
+		t.Fatalf("client.go must declare the WS write timeout knob:\n%s", clientSource)
+	}
+}

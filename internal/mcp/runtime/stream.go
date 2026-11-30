@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"sync"
+	"time"
 )
 
 type Emitter interface {
@@ -62,10 +63,20 @@ func (discardEmitter) Result(Message) (err error) { return nil }
 func (discardEmitter) Close() (err error)         { return nil }
 
 type SSEEmitter struct {
-	writer  http.ResponseWriter
-	flusher http.Flusher
-	mu      sync.Mutex
-	closed  bool
+	writer     http.ResponseWriter
+	controller *http.ResponseController
+	flusher    http.Flusher
+	mu         sync.Mutex
+	closed     bool
+}
+
+type batchEmitter struct {
+	*SSEEmitter
+}
+
+func (e batchEmitter) Result(msg Message) (err error) {
+
+	return e.Notify(msg)
 }
 
 func NewSSEEmitter(writer http.ResponseWriter) (emitter *SSEEmitter, err error) {
@@ -81,7 +92,7 @@ func NewSSEEmitter(writer http.ResponseWriter) (emitter *SSEEmitter, err error) 
 	writer.Header().Set("X-Accel-Buffering", "no")
 	writer.WriteHeader(http.StatusOK)
 	flusher.Flush()
-	emitter = &SSEEmitter{writer: writer, flusher: flusher}
+	emitter = &SSEEmitter{writer: writer, controller: http.NewResponseController(writer), flusher: flusher}
 	return
 }
 
@@ -113,11 +124,18 @@ func (e *SSEEmitter) Heartbeat() (err error) {
 	if e.closed {
 		return errors.New("stream closed")
 	}
+	e.setWriteDeadline()
 	if _, err = e.writer.Write([]byte(":\n\n")); err != nil {
+		e.closed = true
 		return
 	}
 	e.flusher.Flush()
 	return
+}
+
+func (e *SSEEmitter) setWriteDeadline() {
+
+	_ = e.controller.SetWriteDeadline(time.Now().Add(defaultWriteTimeout))
 }
 
 func (e *SSEEmitter) write(msg Message) (err error) {
@@ -127,11 +145,13 @@ func (e *SSEEmitter) write(msg Message) (err error) {
 	if e.closed {
 		return errors.New("stream closed")
 	}
+	e.setWriteDeadline()
 	var data []byte
 	if data, err = EncodeMessage(msg); err != nil {
 		return
 	}
 	if _, err = fmt.Fprintf(e.writer, "data: %s\n\n", data); err != nil {
+		e.closed = true
 		return
 	}
 	e.flusher.Flush()

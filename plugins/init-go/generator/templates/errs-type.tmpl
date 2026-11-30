@@ -12,7 +12,7 @@ type Error struct {
 
 	msg      string
 	errCode  int
-	internal bool
+	internal error
 }
 
 func makeError(msg, trKey string, code int) (err Error) {
@@ -27,11 +27,11 @@ func makeError(msg, trKey string, code int) (err Error) {
 
 func (e Error) Unwrap() (unwrapped error) {
 
-	if e.Cause == nil && e.Data == nil {
+	if e.Cause == nil && e.Data == nil && e.internal == nil {
 		return nil
 	}
 	stripped := e
-	stripped.Data, stripped.Cause = nil, nil
+	stripped.Data, stripped.Cause, stripped.internal = nil, nil, nil
 	unwrapped = stripped
 	return
 }
@@ -52,13 +52,22 @@ func (e Error) WithCustomMsg(msg string) (out Error) {
 
 func (e Error) Error() (errStr string) {
 
+	errStr = e.externalText()
+	if e.internal != nil {
+		errStr = fmt.Sprintf("%s (%s)", errStr, e.internal)
+	}
+	return
+}
+
+func (e Error) externalText() (text string) {
+
 	if e.Data != nil {
-		errStr = fmt.Sprintf(": %v", e.Data)
+		text = fmt.Sprintf(": %v", e.Data)
 	}
 	if e.Cause != nil {
-		errStr = fmt.Sprintf("%s cause: %v", errStr, e.Cause)
+		text = fmt.Sprintf("%s cause: %v", text, e.Cause)
 	}
-	return e.msg + errStr
+	return e.msg + text
 }
 
 func (e Error) Code() (code int) {
@@ -66,14 +75,17 @@ func (e Error) Code() (code int) {
 	return e.errCode
 }
 
-func (e Error) WireInternal() (internal bool) {
+func (e Error) ExternalError() (external error) {
 
-	return e.internal
+	ext := e
+	ext.internal = nil
+	external = ext
+	return
 }
 
-func (e Error) markInternal() (out Error) {
+func (e Error) SetInternal(err error) (out Error) {
 
-	e.internal = true
+	e.internal = err
 	out = e
 	return
 }

@@ -82,8 +82,7 @@ cd web && npm install && npm run build && npm publish
 ```
 
 Регенерация затирает `package.json`/`tsconfig` — не хранить в них ручные правки.
-Identity по умолчанию: Node → hostname-based, браузер → agent + hash User-Agent
-(уходит в `X-Client-Id`, согласуй с server metrics `MaxClientIDs`).
+Identity по умолчанию: Node → hostname-based, браузер → agent + hash User-Agent (уходит в `X-Client-Id`, согласуй с server metrics `MaxClientIDs`).
 
 ## Верификация
 

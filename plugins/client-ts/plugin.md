@@ -20,15 +20,15 @@ tg client ts --out web --package-json web/package.json --contracts=UserService
 tg client ts --out web --no-doc --no-client-id
 ```
 
-| Параметр | Короткая форма | Обязательный | Описание |
-|----------|----------------|--------------|----------|
-| `out` | **нет** (только `--out`) | да | Каталог TS-кода |
-| `package-json` | — | нет | Путь к генерируемому `package.json` (нужен `@tg npmName`) |
-| `contracts-dir` | — | нет | Каталог контрактов (default `contracts`) |
-| `contracts` | — | нет | Фильтр имён (без `!Name`) |
-| `doc-file` | — | нет | Документация (default `<out>/readme.md`) |
-| `no-doc` | — | нет | Не писать readme |
-| `no-client-id` | — | нет | Без `identity.ts`, без `clientName`, без `X-Client-Id` |
+| Параметр        | Короткая форма           | Обязательный | Описание                                                  |
+|-----------------|--------------------------|--------------|-----------------------------------------------------------|
+| `out`           | **нет** (только `--out`) | да           | Каталог TS-кода                                           |
+| `package-json`  | —                        | нет          | Путь к генерируемому `package.json` (нужен `@tg npmName`) |
+| `contracts-dir` | —                        | нет          | Каталог контрактов (default `contracts`)                  |
+| `contracts`     | —                        | нет          | Фильтр имён (без `!Name`)                                 |
+| `doc-file`      | —                        | нет          | Документация (default `<out>/readme.md`)                  |
+| `no-doc`        | —                        | нет          | Не писать readme                                          |
+| `no-client-id`  | —                        | нет          | Без `identity.ts`, без `clientName`, без `X-Client-Id`    |
 
 ### `go generate` и cwd
 
@@ -44,59 +44,59 @@ tg client ts --out web --no-doc --no-client-id
 
 ### Матрица: контракт → API
 
-| Need / аннотации | API |
-|------------------|-----|
-| `jsonRPC-server` | `client.userService()` — RPC + stream helpers |
-| `http-server` | `client.userServiceHTTP()` — REST |
-| оба | два accessor’а на один контракт |
-| JSON-RPC batch | `client.batch(...)` + `reqGetUser` и т.п. |
-| `ws-server` / `sse-server` | async stream на RPC-accessor; `signal?`, `onReady?` |
-| form / multipart | `form.ts` (`parseFormValue` / `parseCSVFormValue`) |
-| без `--no-client-id` | `identity.ts`, `X-Client-Id` |
-| `--package-json` + npm-аннотации | `package.json`, `tsconfig` с `outDir: dist` |
-| `kafka` | ничего |
+| Need / аннотации                 | API                                                 |
+|----------------------------------|-----------------------------------------------------|
+| `jsonRPC-server`                 | `client.userService()` — RPC + stream helpers       |
+| `http-server`                    | `client.userServiceHTTP()` — REST                   |
+| оба                              | два accessor’а на один контракт                     |
+| JSON-RPC batch                   | `client.batch(...)` + `reqGetUser` и т.п.           |
+| `ws-server` / `sse-server`       | async stream на RPC-accessor; `signal?`, `onReady?` |
+| form / multipart                 | `form.ts` (`parseFormValue` / `parseCSVFormValue`)  |
+| без `--no-client-id`             | `identity.ts`, `X-Client-Id`                        |
+| `--package-json` + npm-аннотации | `package.json`, `tsconfig` с `outDir: dist`         |
+| `kafka`                          | ничего                                              |
 
 Имена: контракт `UserService` → `userService()` / `userServiceHTTP()` (camelCase от имени).
 
 ### Инвентарь
 
-| Файл | Назначение |
-|------|------------|
-| `client.ts` | `newClient`, `Client`, accessors, `batch` |
-| `options.ts` | `ClientOptions` |
-| `headers.ts` | сборка заголовков |
-| `identity.ts` | default `X-Client-Id` (нет при `--no-client-id`) |
-| `form.ts` | CSV/form parse (browser + Node) |
-| `error.ts` | `ErrorDecoder` / `HTTPErrorDecoder` и default’ы |
-| `batch.ts`, `jsonrpc/` | при JSON-RPC |
-| `{service}.ts`, `{service}-http.ts`, `{service}-exchange.ts` | сервисы и типы |
-| `tsconfig.json`, `version.ts`, `readme.md` | конфиг / версия / док |
+| Файл                                                         | Назначение                                       |
+|--------------------------------------------------------------|--------------------------------------------------|
+| `client.ts`                                                  | `newClient`, `Client`, accessors, `batch`        |
+| `options.ts`                                                 | `ClientOptions`                                  |
+| `headers.ts`                                                 | сборка заголовков                                |
+| `identity.ts`                                                | default `X-Client-Id` (нет при `--no-client-id`) |
+| `form.ts`                                                    | CSV/form parse (browser + Node)                  |
+| `error.ts`                                                   | `ErrorDecoder` / `HTTPErrorDecoder` и default’ы  |
+| `batch.ts`, `jsonrpc/`                                       | при JSON-RPC                                     |
+| `{service}.ts`, `{service}-http.ts`, `{service}-exchange.ts` | сервисы и типы                                   |
+| `tsconfig.json`, `version.ts`, `readme.md`                   | конфиг / версия / док                            |
 
 ## Аннотации и их влияние
 
 Полный синтаксис: `tg plugin doc astg`.
 
-| Аннотация | Уровень | Эффект на client-ts |
-|-----------|---------|---------------------|
-| `jsonRPC-server` | iface | RPC accessor `userService()` |
-| `http-server` | iface | REST accessor `userServiceHTTP()` |
-| `http-prefix` | пакет / iface | входит в заявленный route; стык с path endpoint сворачивается по совпадающим сегментам |
-| `http-method` / `http-path` / `http-args` | method | REST |
-| `http-headers` / `http-cookies` | method | headers/cookies; в браузерном WS — ещё query fallback |
-| `ws-server` / `sse-server` / `stream` / paths | iface / method | stream API |
-| `enableInlineSingle` | method | result без обёртки-объекта |
-| `http-multipart` / part-* | method / arg | FormData вместо одного Blob |
-| npm: `npmName`, `version`, `license`, `author`, `npmPrivate`, `npmRegistry` | пакет | метаданные при `--package-json` |
-| typed enums / `enums` | type / field | TS-константы / union-ограничения в типах |
-| `kafka` | iface | игнор |
+| Аннотация                                                                   | Уровень        | Эффект на client-ts                                                                    |
+|-----------------------------------------------------------------------------|----------------|----------------------------------------------------------------------------------------|
+| `jsonRPC-server`                                                            | iface          | RPC accessor `userService()`                                                           |
+| `http-server`                                                               | iface          | REST accessor `userServiceHTTP()`                                                      |
+| `http-prefix`                                                               | пакет / iface  | входит в заявленный route; стык с path endpoint сворачивается по совпадающим сегментам |
+| `http-method` / `http-path` / `http-args`                                   | method         | REST                                                                                   |
+| `http-headers` / `http-cookies`                                             | method         | headers/cookies; в браузерном WS — ещё query fallback                                  |
+| `ws-server` / `sse-server` / `stream` / paths                               | iface / method | stream API                                                                             |
+| `enableInlineSingle`                                                        | method         | result без обёртки-объекта                                                             |
+| `http-multipart` / part-*                                                   | method / arg   | FormData вместо одного Blob                                                            |
+| npm: `npmName`, `version`, `license`, `author`, `npmPrivate`, `npmRegistry` | пакет          | метаданные при `--package-json`                                                        |
+| typed enums / `enums`                                                       | type / field   | TS-константы / union-ограничения в типах                                               |
+| `kafka`                                                                     | iface          | игнор                                                                                  |
 
 ### Mapping modes
 
-| Mode | HTTP-сигнатура (`*HTTP`) | OpenAPI / wire |
-|------|--------------------------|----------------|
-| `explicit` | аргумент в сигнатуре | отдельный header/cookie/query |
-| `implicit` | может отсутствовать | значение из `headers` в options |
-| `body` | в теле | не отдельный HTTP-параметр |
+| Mode       | HTTP-сигнатура (`*HTTP`) | OpenAPI / wire                  |
+|------------|--------------------------|---------------------------------|
+| `explicit` | аргумент в сигнатуре     | отдельный header/cookie/query   |
+| `implicit` | может отсутствовать      | значение из `headers` в options |
+| `body`     | в теле                   | не отдельный HTTP-параметр      |
 
 ### Endpoint
 
@@ -120,13 +120,13 @@ const created = await client.userServiceHTTP().createUser({ name: 'John', email:
 
 ### Опции клиента
 
-| Поле | Назначение |
-|------|------------|
-| `url` | переопределить base URL |
-| `headers` | объект или sync/async функция |
-| `clientName` | `X-Client-Id` (если не `--no-client-id`) |
-| `idGeneratorFn` | ID для JSON-RPC (default `crypto.randomUUID`) |
-| `errorDecoder` / `httpErrorDecoder` | кастом разбора RPC / REST ошибок |
+| Поле                                | Назначение                                    |
+|-------------------------------------|-----------------------------------------------|
+| `url`                               | переопределить base URL                       |
+| `headers`                           | объект или sync/async функция                 |
+| `clientName`                        | `X-Client-Id` (если не `--no-client-id`)      |
+| `idGeneratorFn`                     | ID для JSON-RPC (default `crypto.randomUUID`) |
+| `errorDecoder` / `httpErrorDecoder` | кастом разбора RPC / REST ошибок              |
 
 ### Batch
 
@@ -149,10 +149,10 @@ await client.batch([
 
 ### Blob / FormData / CSV
 
-| Контракт | TS |
-|----------|----|
-| один binary body/result | `Blob` |
-| несколько / multipart | `FormData` |
+| Контракт                   | TS                  |
+|----------------------------|---------------------|
+| один binary body/result    | `Blob`              |
+| несколько / multipart      | `FormData`          |
 | слайсы в header/query/form | CSV через `form.ts` |
 
 ### NPM
@@ -192,9 +192,9 @@ try {
 
 Без `--no-client-id` и без явного `clientName`:
 
-| Runtime | Default identity |
-|---------|------------------|
-| Node | hostname-based |
+| Runtime | Default identity              |
+|---------|-------------------------------|
+| Node    | hostname-based                |
 | Browser | agent token + hash User-Agent |
 
 Итог уходит в `X-Client-Id` и должен совпадать с ожиданиями server metrics (`MaxClientIDs`, normalize).
@@ -241,10 +241,10 @@ await rest.getUser('1');                // GET по http-path
 
 ## Связь с другими плагинами
 
-| Плагин | Связь |
-|--------|-------|
-| `astg` / `astg-json` | модель и диагностика |
-| `server` | совместимый wire (в т.ч. query fallback на WS) |
-| `client-go` | тот же контракт на Go |
-| `swagger` | документация API |
-| `tgp-contracts` | npm- и HTTP-аннотации |
+| Плагин               | Связь                                          |
+|----------------------|------------------------------------------------|
+| `astg` / `astg-json` | модель и диагностика                           |
+| `server`             | совместимый wire (в т.ч. query fallback на WS) |
+| `client-go`          | тот же контракт на Go                          |
+| `swagger`            | документация API                               |
+| `tgp-contracts`      | npm- и HTTP-аннотации                          |

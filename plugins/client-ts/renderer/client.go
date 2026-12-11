@@ -276,9 +276,23 @@ func (r *ClientRenderer) renderBatchMethod() *tsg.Statement {
 
 		responseType := tsg.NewStatement()
 		responseType.Nullable(tsg.NewStatement().ID("Map").Generic("ID", "ResponseRPC"))
-		bg.Add(tsg.NewStatement().Const("rpcResponses").Colon().Add(responseType).Op("=").Await(
-			tsg.NewStatement().This().Dot("rpcClient").Dot("callBatch").Call(tsg.NewStatement().ID("rpcRequests")),
-		).Semicolon())
+		bg.Add(tsg.NewStatement().Var("rpcResponses").Colon().Add(responseType).Op("=").ID("null").Semicolon())
+		// HTTP-ошибка batch не глотается: пойманная ошибка раздаётся всем
+		// колбэкам (callback(err, null)) — как в Go-клиенте.
+		bg.Add(tsg.NewStatement().TryCatch(func(tg *tsg.Group) {
+			tg.Add(tsg.NewStatement().ID("rpcResponses").Op("=").Await(
+				tsg.NewStatement().This().Dot("rpcClient").Dot("callBatch").Call(tsg.NewStatement().ID("rpcRequests")),
+			).Semicolon())
+		}, func(cg *tsg.Group) {
+			cg.Add(tsg.NewStatement().Const("caught").Op("=").ID("_error").Op("instanceof").ID("Error").Op("?").ID("_error").Op(":").New("Error").Call(tsg.NewStatement().ID("String").Call(tsg.NewStatement().ID("_error"))).Semicolon())
+			cg.Add(tsg.NewStatement().ForOf("callback", "callbacks.values()", func(fbg *tsg.Group) {
+				fbg.Add(tsg.NewStatement().ID("callback").Call(
+					tsg.NewStatement().ID("caught"),
+					tsg.NewStatement().ID("null"),
+				).Semicolon())
+			}))
+			cg.Add(tsg.NewStatement().Return().Semicolon())
+		}, "_error"))
 
 		// Обработка ошибки или null
 		bg.If(

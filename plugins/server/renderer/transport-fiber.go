@@ -328,21 +328,25 @@ func (r *transportRenderer) renderFiberRecover(srcFile *GoFile) {
 		})
 }
 
-// observeEntryFunc — единая точка метрики успешного запроса: инкремент
-// EntryRequestsTotal в defer только при err == nil; без метрик — nil, аллокаций нет.
+// observeEntryFunc — единая точка метрики входящего запроса: инкремент
+// EntryRequestsTotal в defer с итоговым статусом ответа — ok для 2xx,
+// иначе код статуса; без метрик — nil, аллокаций нет.
 func (r *transportRenderer) observeEntryFunc() (c Code) {
 
 	return Func().Id("observeEntry").
 		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx"), Id("clientID").String(), Id("transport").String()).
-		Params(Id("done").Func().Params(Op("*").Error())).
+		Params(Id("done").Func().Params()).
 		BlockFunc(func(bg *Group) {
 			bg.List(Id("server"), Id("_")).Op(":=").Id(VarNameFtx).Dot("Locals").Call(Lit("server")).Assert(Op("*").Id("Server"))
 			bg.If(Id("server").Op("==").Nil().Op("||").Id("server").Dot("metrics").Op("==").Nil()).Block(
 				Return(),
 			)
-			bg.Id("done").Op("=").Func().Params(Id("errp").Op("*").Error()).Block(
-				If(Op("*").Id("errp").Op("==").Nil()).Block(
+			bg.Id("done").Op("=").Func().Params().Block(
+				Id("status").Op(":=").Id(VarNameFtx).Dot("Response").Call().Dot("StatusCode").Call(),
+				If(Id("status").Op(">=").Lit(200).Op("&&").Id("status").Op("<").Lit(300)).Block(
 					Id("server").Dot("metrics").Dot("EntryRequestsTotal").Dot("WithLabelValues").Call(Id("transport"), Lit("ok"), Id("clientID")).Dot("Inc").Call(),
+				).Else().Block(
+					Id("server").Dot("metrics").Dot("EntryRequestsTotal").Dot("WithLabelValues").Call(Id("transport"), Qual(PackageStrconv, "Itoa").Call(Id("status")), Id("clientID")).Dot("Inc").Call(),
 				),
 			)
 			bg.Return()
@@ -380,11 +384,11 @@ func (r *transportRenderer) restErrorResponseFunc() (c Code) {
 		Params(Id(VarNameFtx).Qual(PackageFiber, "Ctx"), Id("clientID").String(), Id("requestErr").Error()).
 		Params(Err().Error()).
 		BlockFunc(func(bg *Group) {
+			bg.Id("statusCode").Op(":=").Qual(PackageFiber, "StatusInternalServerError")
 			bg.Var().Id("dual").Id("wireExternal")
 			bg.If(Qual(PackageErrors, "As").Call(Id("requestErr"), Op("&").Id("dual"))).Block(
 				Id("requestErr").Op("=").Id("dual").Dot("ExternalError").Call(),
 			)
-			bg.Id("statusCode").Op(":=").Qual(PackageFiber, "StatusInternalServerError")
 			bg.Var().Id("out").Any().Op("=").Id("requestErr")
 			bg.Var().Id("coder").Id("withErrorCode")
 			bg.If(Qual(PackageErrors, "As").Call(Id("requestErr"), Op("&").Id("coder"))).BlockFunc(func(sg *Group) {

@@ -15,15 +15,15 @@ tg client go --out ./client --no-doc
 
 ## Инвентарь артефактов
 
-| Условие | Файлы |
-|---|---|
-| всегда | `client.go`, `options.go`, `error.go`, `version.go` |
-| JSON-RPC | `batch.go`, `jsonrpc/` |
-| всегда | `dto/`, `{contract}-client.go`, `{contract}-exchange.go` |
-| WS/SSE stream | `stream.go` |
-| security bearer/oauth2 | `token/` |
-| `@tg metrics` | `metrics.go` |
-| form/multipart | `schema/` |
+| Условие                | Файлы                                                    |
+|------------------------|----------------------------------------------------------|
+| всегда                 | `client.go`, `options.go`, `error.go`, `version.go`      |
+| JSON-RPC               | `batch.go`, `jsonrpc/`                                   |
+| всегда                 | `dto/`, `{contract}-client.go`, `{contract}-exchange.go` |
+| WS/SSE stream          | `stream.go`                                              |
+| security bearer/oauth2 | `token/`                                                 |
+| `@tg metrics`          | `metrics.go`                                             |
+| form/multipart         | `schema/`                                                |
 
 Нет security-аннотаций → `token/` и `Auth` не существуют — не ищи их в options.
 
@@ -94,8 +94,7 @@ cli := client.New(apiURL,
   дополнительных канала: `status <-chan string` и `errs <-chan error`
   (ошибки стрима структурные, не через fmt). WS-сигнатуры не расширены.
 - Headers на WS задаются при dial (connection-scoped).
-- Файлы: один `io.Reader`/`io.ReadCloser` — raw body; несколько/multipart — `schema/`.
-  **Всегда закрывай** возвращённый `io.ReadCloser`; multipart-download качает
+- Файлы: один `io.Reader`/`io.ReadCloser` — raw body; несколько/multipart — `schema/`. **Всегда закрывай** возвращённый `io.ReadCloser`; multipart-download качает
   части параллельно (насос на `io.Pipe`) — читай читателем, а не вручную по частям.
 
 ## Метрики
@@ -118,6 +117,5 @@ reg := cli.GetMetricsRegistry() // отдельный registry, не глоба�
 - Смена `enableInlineSingle`/enums/mapping ломает компиляцию потребителей — ожидаемо,
   обнови вызывающий код.
 - `implicit`-аргументы «исчезают» из сигнатуры — сверяй mapping через `tg astg json`.
-- Handwritten код не хранить в пакете клиента — регенерация его сотрёт
-  (кастомные decoder'ы держи в своём коде).
+- Handwritten код не хранить в пакете клиента — регенерация его сотрёт (кастомные decoder'ы держи в своём коде).
 - Слайсы в header/query — CSV по проводу.

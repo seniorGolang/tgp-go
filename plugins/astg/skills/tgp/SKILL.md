@@ -41,17 +41,17 @@ description: >-
    до записи новых. Коммиться перед регенерацией; незакоммиченные правки в
    сгенерированных каталогах пропадут.
 
-| Нужно | Команда | Выход |
-|---|---|---|
-| Новый сервис с нуля | `tg init go -m <module> [--json-rpc a,b] [--rest c,d]` | весь проект |
-| Fiber-транспорт | `tg server -o transport` | `transport/` |
-| Go SDK | `tg client go --out ./client` | `client/` |
-| TS SDK | `tg client ts --out web` (+ `--package-json web/package.json` при npm) | `web/` |
-| OpenAPI 3.0 | `tg swagger --out docs/openapi.yaml` (`--serve :8080` для UI) | файл |
-| Kafka publisher | `tg kafka pub go --out internal/publisher/kafka` | пакет |
-| Kafka subscriber | `tg kafka sub go --out internal/subscriber/kafka` | пакет |
-| MCP-сервер | `tg mcp -o internal/mcp` | пакет |
-| Экспорт модели | `tg astg json -o .tg/project.json` | файл |
+| Нужно               | Команда                                                                | Выход        |
+|---------------------|------------------------------------------------------------------------|--------------|
+| Новый сервис с нуля | `tg init go -m <module> [--json-rpc a,b] [--rest c,d]`                 | весь проект  |
+| Fiber-транспорт     | `tg server -o transport`                                               | `transport/` |
+| Go SDK              | `tg client go --out ./client`                                          | `client/`    |
+| TS SDK              | `tg client ts --out web` (+ `--package-json web/package.json` при npm) | `web/`       |
+| OpenAPI 3.0         | `tg swagger --out docs/openapi.yaml` (`--serve :8080` для UI)          | файл         |
+| Kafka publisher     | `tg kafka pub go --out internal/publisher/kafka`                       | пакет        |
+| Kafka subscriber    | `tg kafka sub go --out internal/subscriber/kafka`                      | пакет        |
+| MCP-сервер          | `tg mcp -o internal/mcp`                                               | пакет        |
+| Экспорт модели      | `tg astg json -o .tg/project.json`                                     | файл         |
 
 Общие флаги генераторов: `--out` (у `tg astg json` — `-o`), `--contracts-dir`
 (по умолчанию `contracts`), `--contracts=Name1,Name2` (фильтр имён; исключения
@@ -95,8 +95,7 @@ tg pkg list        # список установленных пакетов
    контрактами не считаются. Файлы с заголовком генерации tgp игнорируются.
 3. Сигнатура метода: первый аргумент `context.Context`, последний результат `error`,
    остальные аргументы и результаты — **с именами**.
-4. Семейства не смешивать на одном интерфейсе: HTTP-семейство
-   (`http-server`/`jsonRPC-server`/`ws-server`/`sse-server` + `stream`) — один контракт;
+4. Семейства не смешивать на одном интерфейсе: HTTP-семейство (`http-server`/`jsonRPC-server`/`ws-server`/`sse-server` + `stream`) — один контракт;
    `@tg kafka` — отдельный контракт; `@tg mcp-server` — отдельный контракт.
 5. Default mode маппинга — `body`: `http-headers=token|Authorization` без `|explicit`
    НЕ делает токен заголовком в сигнатуре клиента. Задавай mode (`explicit`/`implicit`/`body`)

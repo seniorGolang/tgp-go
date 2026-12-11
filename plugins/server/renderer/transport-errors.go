@@ -19,7 +19,6 @@ func (r *transportRenderer) RenderTransportErrors() (err error) {
 
 	srcFile.Line().Add(r.withErrorCodeInterface())
 	srcFile.Line().Add(r.wireExternalType())
-	srcFile.Line().Add(r.wireInternalType())
 	if r.hasHTTPServerContracts() {
 		srcFile.Line().Add(r.withRedirectInterface())
 		srcFile.Line().Add(r.errValidationType())
@@ -78,16 +77,6 @@ func (r *transportRenderer) wireExternalType() (c Code) {
 
 	return Type().Id("wireExternal").Interface(
 		Id("ExternalError").Params().Error(),
-	)
-}
-
-// wireInternalType — структурный признак внутренней ошибки: содержимое такой
-// ошибки на провод не уходит, транспорт отдаёт маскированный internalError.
-// Реализация не требует импорта.
-func (r *transportRenderer) wireInternalType() (c Code) {
-
-	return Type().Id("wireInternal").Interface(
-		Id("WireInternal").Params().Bool(),
 	)
 }
 

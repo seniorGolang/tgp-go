@@ -201,8 +201,11 @@ func TestRenderServiceClient_EmptyResultsSkipsBodyDecode(t *testing.T) {
 	if strings.Contains(source, "Decode(&_response_)") || strings.Contains(source, "Decode(&_response_") {
 		t.Fatalf("Delete with no body results must skip decode:\n%s", source)
 	}
-	if !strings.Contains(source, `routePath := path.Join`) {
-		t.Fatalf("HTTP path must build declared route with http-prefix:\n%s", source)
+	if strings.Contains(source, "path.Join") {
+		t.Fatalf("path.Join must not touch parameter values (Clean enables route traversal):\n%s", source)
+	}
+	if !strings.Contains(source, `routePath := "/" + strings.Join([]string{`) {
+		t.Fatalf("HTTP path must build declared route from literal segments:\n%s", source)
 	}
 	if !strings.Contains(source, `url.PathEscape(`) {
 		t.Fatalf("path parameters must be escaped for RawPath:\n%s", source)

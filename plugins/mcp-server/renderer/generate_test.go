@@ -147,6 +147,12 @@ type WeatherMCP interface {
 	if !strings.Contains(optionsBody, "func WeatherMCP(impl weatherMCP)") {
 		t.Fatalf("options.go must take local interface:\n%s", optionsBody)
 	}
+	if !strings.Contains(optionsBody, "engine.EnableTasks(store)") {
+		t.Fatalf("WithTaskStore must enable the tasks extension via EnableTasks:\n%s", optionsBody)
+	}
+	if strings.Contains(optionsBody, "engine.tasks = store") {
+		t.Fatal("WithTaskStore must not assign the store field directly: methods and capability stay unregistered")
+	}
 	interfacesBody := readFile(t, filepath.Join(outDir, "interfaces.go"))
 	if !strings.Contains(interfacesBody, "type weatherMCP interface") {
 		t.Fatalf("interfaces.go missing local weatherMCP:\n%s", interfacesBody)

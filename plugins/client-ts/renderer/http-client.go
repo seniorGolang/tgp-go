@@ -188,6 +188,9 @@ func (r *ClientRenderer) RenderHTTPClientClass(contract *model.Contract) (err er
 	case r.needParseFormValueHelper:
 		file.ImportNamed("./form", "parseFormValue")
 	}
+	if r.contractUsesCookieSanitize(contract) {
+		file.ImportNamed("./form", "sanitizeCookieValue")
+	}
 	file.Add(clientClass)
 	file.Line()
 

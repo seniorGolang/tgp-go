@@ -26,6 +26,13 @@ func (r *transportRenderer) RenderTransportMetrics() (err error) {
 	srcFile.ImportName(PackageFiber, "fiber")
 	srcFile.ImportName(PackageFiberAdaptor, "adaptor")
 	srcFile.ImportName(PackagePrometheusHTTP, "promhttp")
+	srcFile.ImportName(PackageErrors, "errors")
+	srcFile.ImportName(PackageFmt, "fmt")
+	srcFile.ImportName(PackageFnv, "fnv")
+	srcFile.ImportName(PackageSlices, "slices")
+	srcFile.ImportName(PackageStrings, "strings")
+	srcFile.ImportName(PackagePrometheusModel, "io_prometheus_client")
+	srcFile.ImportName(PackageProto, "proto")
 
 	srcFile.Line().Const().Defs(
 		Id("metricSuccessTrue").Op("=").Lit("true"),
@@ -58,6 +65,17 @@ func (r *transportRenderer) RenderTransportMetrics() (err error) {
 	srcFile.Line().Add(r.newMetricsFunc())
 	srcFile.Line().Add(r.newMetricsWithBucketsFunc())
 	srcFile.Add(r.serveMetricsFunc())
+	srcFile.Line().Add(r.identityFamiliesVar())
+	srcFile.Line().Add(r.mergeGatherersType())
+	srcFile.Line().Add(r.mergeGatherersGatherFunc())
+	srcFile.Line().Add(r.gathererMetricsFunc())
+	srcFile.Line().Add(r.mergeFamilyFunc())
+	srcFile.Line().Add(r.mergeMetricFunc())
+	srcFile.Line().Add(r.mergeHistogramFunc())
+	srcFile.Line().Add(r.seriesHashFunc())
+	srcFile.Line().Add(r.labelPairOrderFunc())
+	srcFile.Line().Add(r.sortedFamiliesFunc())
+	srcFile.Line().Add(r.labelNamesFunc())
 
 	err = srcFile.Save(metricsPath)
 	return
@@ -244,7 +262,7 @@ func (r *transportRenderer) serveMetricsFunc() (c Code) {
 		).
 		BlockFunc(func(g *Group) {
 			g.Id("srv").Dot("srvMetrics").Op("=").Qual(PackageFiber, "New").Call()
-			g.Id("gatherers").Op(":=").Index().Qual(PackagePrometheus, "Gatherer").Values(Qual(PackagePrometheus, "DefaultGatherer"))
+			g.Id("gatherers").Op(":=").Id("mergeGatherers").Values(Qual(PackagePrometheus, "DefaultGatherer"))
 			g.If(Id("srv").Dot("metrics").Op("!=").Nil().Op("&&").Id("srv").Dot("metrics").Dot("registry").Op("!=").Nil()).Block(
 				Id("gatherers").Op("=").Append(Id("gatherers"), Id("srv").Dot("metrics").Dot("registry")),
 			)
@@ -254,7 +272,7 @@ func (r *transportRenderer) serveMetricsFunc() (c Code) {
 				),
 			)
 			g.Id("handler").Op(":=").Qual(PackagePrometheusHTTP, "HandlerFor").Call(
-				Qual(PackagePrometheus, "Gatherers").Call(Id("gatherers")),
+				Id("gatherers"),
 				Qual(PackagePrometheusHTTP, "HandlerOpts").Values(Dict{}),
 			)
 			g.Id("srv").Dot("srvMetrics").Dot("All").Call(Id("path"), Qual(PackageFiberAdaptor, "HTTPHandler").Call(Id("handler")))

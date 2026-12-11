@@ -57,11 +57,16 @@ func TestRenderAllSubscriber(t *testing.T) {
 	mustContain(t, filepath.Join(outDir, "options.go"), "func ShutdownTimeout")
 	mustContain(t, filepath.Join(outDir, "options.go"), "func CommitAuto() Option")
 	mustAllGenerated(t, outDir)
-	body, err := os.ReadFile(filepath.Join(outDir, "subscriber.go"))
-	if err != nil {
-		t.Fatal(err)
+	handlersBody, readErr := os.ReadFile(filepath.Join(outDir, "subscriber.go"))
+	if readErr != nil {
+		t.Fatal(readErr)
 	}
-	source := string(body)
+	source := string(handlersBody)
+	errReset := strings.Index(source, "err = nil")
+	skipContinue := strings.Index(source, "continue")
+	if errReset < 0 || skipContinue < errReset {
+		t.Fatalf("decode-skip must reset err to nil before continue (deterministic skip):\n%s", handlersBody)
+	}
 	if strings.Contains(source, "PluginVersion") || strings.Contains(source, "VersionASTg") {
 		t.Fatal("subscriber.go must not declare version constant")
 	}
@@ -83,7 +88,7 @@ func TestRenderAllSubscriberWithMetrics(t *testing.T) {
 		Contracts: []*model.Contract{{
 			Name:        "OrderEvents",
 			PkgPath:     "example.com/contracts",
-			Annotations: tags.DocTags{"kafka": "", "metrics": "", "trace": ""},
+			Annotations: tags.DocTags{"kafka": "", "metrics": "", "trace": "", "log": ""},
 			Methods: []*model.Method{{
 				Name:        "OrderCreated",
 				Annotations: tags.DocTags{"kafka-topic": "orders"},
@@ -130,6 +135,12 @@ func TestRenderAllSubscriberWithMetrics(t *testing.T) {
 		t.Fatal("scrapeLag must exit early when ctx is canceled")
 	}
 	mustAllGenerated(t, outDir)
+	skipLog := strings.Index(source, `logSkippedRecord("orders", record, err)`)
+	errReset := strings.Index(source, "err = nil")
+	skipContinue := strings.Index(source, "continue")
+	if skipLog < 0 || errReset < skipLog || skipContinue < errReset {
+		t.Fatalf("decode-skip must log, reset err to nil, then continue (deterministic skip):\n%s", body)
+	}
 }
 
 func TestRenderSubscriberDedupsCodecChecks(t *testing.T) {

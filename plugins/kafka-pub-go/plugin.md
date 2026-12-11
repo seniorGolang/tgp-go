@@ -19,11 +19,11 @@ tg kafka pub go --out internal/publisher/kafka
 tg kafka pub go --out internal/publisher/kafka --contracts OrderEvents,AuditEvents
 ```
 
-| Параметр | Короткая форма | Обязательный | Описание |
-|----------|----------------|--------------|----------|
-| `out` | **нет** (только `--out`) | да | Каталог пакета (basename = имя пакета) |
-| `contracts-dir` | — | нет | Каталог контрактов (default `contracts`) |
-| `contracts` | — | нет | Фильтр имён (`--contracts`, не `-contracts`) |
+| Параметр        | Короткая форма           | Обязательный | Описание                                     |
+|-----------------|--------------------------|--------------|----------------------------------------------|
+| `out`           | **нет** (только `--out`) | да           | Каталог пакета (basename = имя пакета)       |
+| `contracts-dir` | —                        | нет          | Каталог контрактов (default `contracts`)     |
+| `contracts`     | —                        | нет          | Фильтр имён (`--contracts`, не `-contracts`) |
 
 Без `go.mod` для каталога `out` генерация падает: `go.mod not found`.
 
@@ -31,29 +31,29 @@ tg kafka pub go --out internal/publisher/kafka --contracts OrderEvents,AuditEven
 
 ### Матрица
 
-| На контракте | Появится |
-|--------------|----------|
+| На контракте                         | Появится                                                  |
+|--------------------------------------|-----------------------------------------------------------|
 | `@tg kafka` + методы с `kafka-topic` | `New`, options, adapter `OrderEvents().OrderCreated(...)` |
-| `kafka-codec` | встроенный кодек / требование `Codec(...)` |
-| `kafka-acks` | клиент(ы) с выбранной политикой ack |
-| message `[]T` / `...T` | batch publish |
-| `log` / `metrics` / `trace` | соответствующие runtime-опции (если сгенерированы) |
-| HTTP/stream семейство | ничего (контракт должен быть чистым kafka) |
+| `kafka-codec`                        | встроенный кодек / требование `Codec(...)`                |
+| `kafka-acks`                         | клиент(ы) с выбранной политикой ack                       |
+| message `[]T` / `...T`               | batch publish                                             |
+| `log` / `metrics` / `trace`          | соответствующие runtime-опции (если сгенерированы)        |
+| HTTP/stream семейство                | ничего (контракт должен быть чистым kafka)                |
 
 Типичный surface: конструктор `kafka.New`, опции (`Brokers`, `TLS`, `Auth`+`SASL`, …), методы контрактов, `Close`.
 
 ## Аннотации и их влияние
 
-| Аннотация | Уровень | Эффект на publisher |
-|-----------|---------|---------------------|
-| `kafka` | iface | включает контракт в генерацию pub |
-| `kafka-topic` | method | топик (уникален в проекте) |
-| `kafka-message` | method | какой аргумент — тело (иначе должен быть однозначен) |
-| `kafka-key` | method | аргумент ключа (string/bytes-совместимый) |
-| `kafka-headers` | method | аргументы заголовков |
-| `kafka-codec` | iface / method | `json` (default), `bytes`, `msgpack`, `cbor`, `yaml`, `xml` |
-| `kafka-acks` | iface / method | `noAck` / `leaderAck` / `allISRAcks` (default cascade → allISRAcks) |
-| `log` / `metrics` / `trace` | пакет / iface | observation hooks при генерации |
+| Аннотация                   | Уровень        | Эффект на publisher                                                 |
+|-----------------------------|----------------|---------------------------------------------------------------------|
+| `kafka`                     | iface          | включает контракт в генерацию pub                                   |
+| `kafka-topic`               | method         | топик (уникален в проекте)                                          |
+| `kafka-message`             | method         | какой аргумент — тело (иначе должен быть однозначен)                |
+| `kafka-key`                 | method         | аргумент ключа (string/bytes-совместимый)                           |
+| `kafka-headers`             | method         | аргументы заголовков                                                |
+| `kafka-codec`               | iface / method | `json` (default), `bytes`, `msgpack`, `cbor`, `yaml`, `xml`         |
+| `kafka-acks`                | iface / method | `noAck` / `leaderAck` / `allISRAcks` (default cascade → allISRAcks) |
+| `log` / `metrics` / `trace` | пакет / iface  | observation hooks при генерации                                     |
 
 Правила метода: первый аргумент `context.Context`, единственный результат `error`, message не pointer. Key/header/message — разные аргументы; лишние unused args не публикуются.
 
@@ -100,15 +100,15 @@ defer publisher.Close()
 return publisher.OrderEvents().OrderCreated(ctx, orderID, event)
 ```
 
-| Option | Правило |
-|--------|---------|
-| `Brokers` | обязателен |
-| `Auth` + `SASL` | только **вместе** (`PLAIN`, `SCRAM-SHA-256`, `SCRAM-SHA-512`) |
-| `TLS` | независимо |
-| `ShutdownTimeout` | лимит ожидания незавершённых publish при `Close` (default **30s**) |
-| `Compression` / `BatchMax*` / `MaxBufferedRecords` | тюнинг продюсера |
-| `ClientOpt` | доп. опции franz-go без дублирования security |
-| `Metrics` / `Trace` | при соответствующих аннотациях |
+| Option                                             | Правило                                                            |
+|----------------------------------------------------|--------------------------------------------------------------------|
+| `Brokers`                                          | обязателен                                                         |
+| `Auth` + `SASL`                                    | только **вместе** (`PLAIN`, `SCRAM-SHA-256`, `SCRAM-SHA-512`)      |
+| `TLS`                                              | независимо                                                         |
+| `ShutdownTimeout`                                  | лимит ожидания незавершённых publish при `Close` (default **30s**) |
+| `Compression` / `BatchMax*` / `MaxBufferedRecords` | тюнинг продюсера                                                   |
+| `ClientOpt`                                        | доп. опции franz-go без дублирования security                      |
+| `Metrics` / `Trace`                                | при соответствующих аннотациях                                     |
 
 ## На что обратить внимание
 
@@ -129,9 +129,9 @@ return publisher.OrderEvents().OrderCreated(ctx, orderID, event)
 
 ## Связь с другими плагинами
 
-| Плагин | Связь |
-|--------|-------|
-| `kafka-sub-go` | тот же контракт на чтении |
-| `astg` / `astg-json` | проверка topic/message/codec |
-| `server` / clients / `swagger` | Kafka не трогают |
-| `tgp-contracts` | авторство kafka-аннотаций |
+| Плагин                         | Связь                        |
+|--------------------------------|------------------------------|
+| `kafka-sub-go`                 | тот же контракт на чтении    |
+| `astg` / `astg-json`           | проверка topic/message/codec |
+| `server` / clients / `swagger` | Kafka не трогают             |
+| `tgp-contracts`                | авторство kafka-аннотаций    |

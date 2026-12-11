@@ -105,7 +105,7 @@ func (r *contractRenderer) httpServeMethodFunc(srcFile *GoFile, typeGen *types.G
 			bg.Line()
 			bg.Id("clientID").Op(":=").Qual(srvctxPkgPath, "GetClientID").Call(Id(VarNameFtx).Dot("Context").Call())
 			bg.If(Id("done").Op(":=").Id("observeEntry").Call(Id(VarNameFtx), Id("clientID"), Lit("rest")).Op(";").Id("done").Op("!=").Nil()).Block(
-				Defer().Id("done").Call(Op("&").Err()),
+				Defer().Id("done").Call(),
 			)
 			// request живёт только пока его кто-то читает: svc-аргументы,
 			// декодирование тела или биндинг заголовков/query/params.
@@ -138,7 +138,7 @@ func (r *contractRenderer) httpServeMethodFunc(srcFile *GoFile, typeGen *types.G
 			if responseMethod := model.GetAnnotationValue(r.project, r.contract, method, nil, TagHTTPResponse, ""); responseMethod != "" {
 				args := argsWithoutContext(method)
 				callArgs := make([]Code, 0, len(args)+2)
-				callArgs = append(callArgs, Id(VarNameFtx), Id("http").Dot("base"))
+				callArgs = append(callArgs, Id(VarNameFtx), Id("http").Dot("svc"))
 				for _, arg := range args {
 					callArgs = append(callArgs, Id("request").Dot(r.requestStructFieldName(method, arg)))
 				}

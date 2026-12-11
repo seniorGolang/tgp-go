@@ -409,13 +409,11 @@ type wireExternal interface {
 
 func publicRPCError(err error) (code int, message string) {
 
+	code = serverError
 	var dual wireExternal
 	if errors.As(err, &dual) {
 
 		err = dual.ExternalError()
-		code = serverError
-	} else {
-		code = internalError
 	}
 	if rpcErr, ok := errors.AsType[*Error](err); ok {
 		return rpcErr.Code, rpcErr.Message

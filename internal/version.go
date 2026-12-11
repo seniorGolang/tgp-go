@@ -1,3 +1,3 @@
 package internal
 
-var Version = "1.1.0"
+var Version = "localBuild"

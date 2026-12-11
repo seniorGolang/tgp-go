@@ -82,22 +82,3 @@ func (r *contractRenderer) methodHandlerQual(srcFile *GoFile, method *model.Meth
 	}
 	return Id(handlerValue)
 }
-
-// contractUsesBase — поле base нужно только escape-hatch методам: handler=
-// (raw handler получает svc) и http-response= (пользовательская функция получает svc).
-func (r *contractRenderer) contractUsesBase() (ok bool) {
-
-	for _, method := range r.contract.Methods {
-		if !r.methodIsHTTP(method) {
-			continue
-		}
-		if model.GetAnnotationValue(r.project, r.contract, method, nil, TagHTTPResponse, "") != "" {
-			return true
-		}
-		handlerValue := model.GetAnnotationValue(r.project, r.contract, method, nil, TagHandler, "")
-		if handlerValue != "" && strings.Contains(handlerValue, ":") {
-			return true
-		}
-	}
-	return false
-}

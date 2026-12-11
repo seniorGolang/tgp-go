@@ -71,24 +71,28 @@ sequenceDiagram
     participant Gen as server / client-* / swagger / kafka-*
     participant JSON as astg-json
 
-    User->>Pipeline: запуск (from-db, contracts-dir, contracts…)
-    Pipeline->>astg_db: есть from-db и нет project?
+    User ->> Pipeline: запуск (from-db, contracts-dir, contracts…)
+    Pipeline ->> astg_db: есть from-db и нет project?
+
     alt да
-        astg_db->>astg_db: загрузка из БД по ref или выбор
-        astg_db->>Pipeline: project в запросе
+        astg_db ->> astg_db: загрузка из БД по ref или выбор
+        astg_db ->> Pipeline: project в запросе
     end
-    Pipeline->>astg: разбор контрактов или кэш (если project ещё нет)
-    astg->>Pipeline: model.Project
-    Pipeline->>hook: есть project и нет from-db?
+
+    Pipeline ->> astg: разбор контрактов или кэш (если project ещё нет)
+    astg ->> Pipeline: model.Project
+    Pipeline ->> hook: есть project и нет from-db?
+
     alt да
-        hook->>hook: полный снимок в локальную БД
+        hook ->> hook: полный снимок в локальную БД
     end
+
     alt генерация
-        Pipeline->>Gen: генерация по model.Project
-        Gen->>User: код / OpenAPI
+        Pipeline ->> Gen: генерация по model.Project
+        Gen ->> User: код / OpenAPI
     else инспекция
-        Pipeline->>JSON: tg astg json [-o] [--from-db]
-        JSON->>User: project.json
+        Pipeline ->> JSON: tg astg json [-o] [--from-db]
+        JSON ->> User: project.json
     end
 ```
 
@@ -142,17 +146,17 @@ Scaffold Go-модуля с контрактами (JSON-RPC и/или REST) и 
 
 ## Типичные сценарии
 
-| Задача | Куда смотреть |
-| ------ | ------------- |
-| Написать/править контракты `@tg` | `tg plugin doc astg` (+ skill `tgp`) |
-| Проверить resolved-модель | `tg astg json -o .tg/project.json` → `tg plugin doc astg-json` |
-| Сгенерировать Fiber-сервер | `tg plugin doc server` |
-| Go / TS клиент | `tg plugin doc client-go` / `client-ts` |
-| OpenAPI / Swagger UI | `tg plugin doc swagger` |
-| Kafka pub/sub | `tg plugin doc kafka-pub-go` / `kafka-sub-go` |
-| Сохранить модель в БД | пайплайн с `astg-hook` → `tg plugin doc astg-hook` |
-| Генерировать из БД | `--from-db` → `tg plugin doc astg-db` |
-| Новый репозиторий с нуля | `tg plugin doc init-go` |
+| Задача                           | Куда смотреть                                                  |
+|----------------------------------|----------------------------------------------------------------|
+| Написать/править контракты `@tg` | `tg plugin doc astg` (+ skill `tgp`)                           |
+| Проверить resolved-модель        | `tg astg json -o .tg/project.json` → `tg plugin doc astg-json` |
+| Сгенерировать Fiber-сервер       | `tg plugin doc server`                                         |
+| Go / TS клиент                   | `tg plugin doc client-go` / `client-ts`                        |
+| OpenAPI / Swagger UI             | `tg plugin doc swagger`                                        |
+| Kafka pub/sub                    | `tg plugin doc kafka-pub-go` / `kafka-sub-go`                  |
+| Сохранить модель в БД            | пайплайн с `astg-hook` → `tg plugin doc astg-hook`             |
+| Генерировать из БД               | `--from-db` → `tg plugin doc astg-db`                          |
+| Новый репозиторий с нуля         | `tg plugin doc init-go`                                        |
 
 Минимальный цикл после правки контрактов: экспорт модели → нужные генераторы → сборка потребителей. Не править сгенерированные деревья вместо аннотаций.
 

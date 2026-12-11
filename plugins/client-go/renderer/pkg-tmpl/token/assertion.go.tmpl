@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
@@ -34,11 +35,19 @@ type Assertion struct {
 type Option func(cfg *sourceConfig)
 
 type sourceConfig struct {
-	assertTTL   time.Duration
-	fraction    float64
-	skewMin     time.Duration
-	skewMax     time.Duration
-	absolute    time.Duration
+	assertTTL time.Duration
+	fraction  float64
+	skewMin   time.Duration
+	skewMax   time.Duration
+	absolute  time.Duration
+	base      http.RoundTripper
+}
+
+func BaseTransport(base http.RoundTripper) (opt Option) {
+
+	return func(cfg *sourceConfig) {
+		cfg.base = base
+	}
 }
 
 func AssertTTL(ttl time.Duration) (opt Option) {

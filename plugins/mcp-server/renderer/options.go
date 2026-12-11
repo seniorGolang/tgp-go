@@ -57,7 +57,7 @@ func (r *Renderer) renderOptions() (err error) {
 	source.Line()
 	source.Func().Id("WithTaskStore").Params(Id("store").Id("TaskStore")).Params(Id("option").Id("Option")).Block(
 		Return(Func().Params(Id("server").Op("*").Id("Server")).Block(
-			Id("server").Dot("engine").Dot("tasks").Op("=").Id("store"),
+			Id("server").Dot("engine").Dot("EnableTasks").Call(Id("store")),
 		)),
 	)
 	source.Line()

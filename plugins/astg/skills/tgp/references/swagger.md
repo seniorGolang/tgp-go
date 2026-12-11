@@ -17,25 +17,25 @@ tg swagger   # без флагов → UI на :8080
 
 ## Что попадает в спецификацию
 
-| Аннотация | Эффект |
-|---|---|
-| пакетные `title`/`version`/`desc` | `info` |
-| `servers=``url;имя\|…`` | `servers[]` |
-| `security` | `http:bearer…` → bearer-схема + глобальный `security`; `apiKey:<in>:<name>` → apiKey; `oauth2:*` → только `components.securitySchemes` (без URL в аннотации) |
-| `swaggerTags` / `tagDesc.<тег>` | теги и описания |
-| `summary`/`desc`/`deprecated`/`requestBodyDesc` | тексты операции |
-| `http-args/headers/cookies` при mode `explicit`/`implicit` | `parameters`; при `body` — в schema тела |
-| `http-success` | код успеха (дефолт 200) |
-| ws/sse | операция с `x-websocket: true` / `text/event-stream` |
+| Аннотация                                                  | Эффект                                                                                                                                                       |
+|------------------------------------------------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| пакетные `title`/`version`/`desc`                          | `info`                                                                                                                                                       |
+| `servers=``url;имя\|…``                                    | `servers[]`                                                                                                                                                  |
+| `security`                                                 | `http:bearer…` → bearer-схема + глобальный `security`; `apiKey:<in>:<name>` → apiKey; `oauth2:*` → только `components.securitySchemes` (без URL в аннотации) |
+| `swaggerTags` / `tagDesc.<тег>`                            | теги и описания                                                                                                                                              |
+| `summary`/`desc`/`deprecated`/`requestBodyDesc`            | тексты операции                                                                                                                                              |
+| `http-args/headers/cookies` при mode `explicit`/`implicit` | `parameters`; при `body` — в schema тела                                                                                                                     |
+| `http-success`                                             | код успеха (дефолт 200)                                                                                                                                      |
+| ws/sse                                                     | операция с `x-websocket: true` / `text/event-stream`                                                                                                         |
 
 ## Вывод `required` (если явно не задан)
 
-| Контекст | Обязательно, если |
-|---|---|
-| поле тела запроса | не указатель и нет `omitempty` |
-| поле тела ответа | нет `omitempty` (указатель без omitempty всё равно required) |
-| query | не указатель; явный `required` делает обязательным и указатель |
-| header / cookie | только явный `required` |
+| Контекст          | Обязательно, если                                              |
+|-------------------|----------------------------------------------------------------|
+| поле тела запроса | не указатель и нет `omitempty`                                 |
+| поле тела ответа  | нет `omitempty` (указатель без omitempty всё равно required)   |
+| query             | не указатель; явный `required` делает обязательным и указатель |
+| header / cookie   | только явный `required`                                        |
 
 Ошибки в `responses` — только коды/типы из модели метода; стандартные
 400/401/500 не синтезируются.

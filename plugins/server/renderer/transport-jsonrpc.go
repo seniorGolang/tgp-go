@@ -213,25 +213,20 @@ func setRequestOverlayContext() (c Code) {
 // makeErrorResponseJSONRPCFromErrorFunc — единственная точка решения вида ошибки:
 // пара внутренняя/внешняя распознаётся структурно — внутренняя форма остаётся
 // в call-логе, внешняя уходит клиенту; код проводки берётся из Code() ошибки,
-// уходящей в проводку, транспортные дефолты применяются только без переопределения:
-// wireInternal без пары — internalError, остальное — serverError.
+// уходящей в проводку, транспортный дефолт serverError применяется только без
+// переопределения.
 func (r *transportRenderer) makeErrorResponseJSONRPCFromErrorFunc() (c Code) {
 
 	return Func().Id("makeErrorResponseJsonRPCFromError").
 		Params(Id(VarNameCtx).Qual(PackageContext, "Context"), Id("id").Id("idJSONRPC"), Err().Error()).
 		Params(Id("response").Op("*").Id("baseJSONRPC")).
 		BlockFunc(func(bg *Group) {
-			bg.Var().Id("dual").Id("wireExternal")
-			bg.Var().Id("marked").Id("wireInternal")
-			bg.Var().Id("coder").Id("withErrorCode")
 			bg.Id("code").Op(":=").Id("serverError")
+			bg.Var().Id("dual").Id("wireExternal")
 			bg.If(Qual(PackageErrors, "As").Call(Err(), Op("&").Id("dual"))).Block(
 				Err().Op("=").Id("dual").Dot("ExternalError").Call(),
-			).Else().If(
-				Qual(PackageErrors, "As").Call(Err(), Op("&").Id("marked")).Op("&&").Id("marked").Dot("WireInternal").Call(),
-			).Block(
-				Id("code").Op("=").Id("internalError"),
 			)
+			bg.Var().Id("coder").Id("withErrorCode")
 			bg.If(Qual(PackageErrors, "As").Call(Err(), Op("&").Id("coder"))).Block(
 				Id("code").Op("=").Id("coder").Dot("Code").Call(),
 			)
@@ -239,8 +234,7 @@ func (r *transportRenderer) makeErrorResponseJSONRPCFromErrorFunc() (c Code) {
 		})
 }
 
-// serveMethodJSONRPCFunc — единый single-диспетчер всех JSON-RPC сервисов:
-// пустой method — -32601 (T-7), невалидный запрос — error-ответ с id null (T-12).
+// serveMethodJSONRPCFunc — единый single-диспетчер всех JSON-RPC сервисов
 func (r *transportRenderer) serveMethodJSONRPCFunc() (c Code) {
 
 	jsonPkg := r.getPackageJSON()
@@ -285,7 +279,7 @@ func (r *transportRenderer) serveMethodJSONRPCFunc() (c Code) {
 			})
 			bg.Id("methodNameOrigin").Op(":=").Id("request").Dot("Method")
 			bg.Id("method").Op(":=").Qual(PackageStrings, "ToLower").Call(Id("request").Dot("Method"))
-			bg.If(Id("method").Op("!=").Id("methodName")).BlockFunc(func(ig *Group) {
+			bg.If(Id("method").Op("!=").Lit("").Op("&&").Id("method").Op("!=").Id("methodName")).BlockFunc(func(ig *Group) {
 				ig.Return().Id("sendJSONRPCResponse").Call(Id(VarNameFtx), Id("request").Dot("ID"), Id("makeErrorResponseJsonRPC").Call(Id("request").Dot("ID"), Id("methodNotFoundError"), Lit("invalid method ").Op("+").Id("methodNameOrigin"), Nil()))
 			})
 			bg.Id("response").Op("=").Id("methodHandler").Call(Id(VarNameFtx).Dot("Context").Call(), Id("request"))

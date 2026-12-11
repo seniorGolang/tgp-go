@@ -3,6 +3,7 @@
 package runtime
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -160,7 +161,9 @@ func ParamHeadersFromArguments(arguments json.RawMessage, headerPaths map[string
 	}
 	var args map[string]any
 	if len(arguments) > 0 && string(arguments) != "null" {
-		if err = json.Unmarshal(arguments, &args); err != nil {
+		decoder := json.NewDecoder(bytes.NewReader(arguments))
+		decoder.UseNumber()
+		if err = decoder.Decode(&args); err != nil {
 			return
 		}
 	}

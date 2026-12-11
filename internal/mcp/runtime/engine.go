@@ -64,15 +64,25 @@ type Engine struct {
 	streamMu      sync.Mutex
 	activeStreams int
 	maxStreams    int
+	maxSessions   int
+}
+
+type streamHandle struct {
+	cancel context.CancelFunc
 }
 
 type mcpSession struct {
-	cancel   context.CancelFunc
+	stream   *streamHandle
 	deadline time.Time
 	subject  string
 }
 
-const defaultMaxStreams = 64
+const (
+	defaultMaxStreams   = 64
+	defaultMaxSessions  = 256
+	defaultTaskTTL      = time.Hour
+	defaultWriteTimeout = 10 * time.Second
+)
 
 var sessionSweepPeriod = time.Minute
 
@@ -150,8 +160,10 @@ func (s *Engine) Handle(ctx context.Context, msg Message, emitter Emitter) (err 
 	scope := connScopeFromCtx(ctx)
 	reqCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	s.Cancels.Track(scope, msg.ID, cancel)
-	defer s.Cancels.Untrack(scope, msg.ID)
+	if scope != "" {
+		s.Cancels.Track(scope, msg.ID, cancel)
+		defer s.Cancels.Untrack(scope, msg.ID)
+	}
 	reqCtx = WithProgressSink(reqCtx, AttachProgress(emitter, meta.ProgressToken))
 
 	if err = s.invokeHandler(reqCtx, handler, msg, meta, emitter); err != nil {
@@ -287,6 +299,14 @@ func (s *Engine) ttlMs() (ms int) {
 	return int(s.sessionTTL() / time.Millisecond)
 }
 
+func (s *Engine) maxLiveSessions() (limit int) {
+
+	if s.maxSessions > 0 {
+		return s.maxSessions
+	}
+	return defaultMaxSessions
+}
+
 func (s *Engine) startSession(subject string) (id string) {
 
 	raw := make([]byte, 16)
@@ -296,11 +316,33 @@ func (s *Engine) startSession(subject string) (id string) {
 	sessionID := hex.EncodeToString(raw)
 	s.sessMu.Lock()
 	defer s.sessMu.Unlock()
+	if len(s.sessions) >= s.maxLiveSessions() {
+		s.evictOldestSession()
+	}
 	s.sessions[sessionID] = &mcpSession{deadline: time.Now().Add(s.sessionTTL()), subject: subject}
 	s.janitorOnce.Do(func() {
 		go s.sweepSessionsLoop()
 	})
 	return sessionID
+}
+
+func (s *Engine) evictOldestSession() {
+
+	var oldestID string
+	var oldest time.Time
+	for sessionID, session := range s.sessions {
+		if oldestID == "" || session.deadline.Before(oldest) {
+			oldestID = sessionID
+			oldest = session.deadline
+		}
+	}
+	if oldestID == "" {
+		return
+	}
+	if session := s.sessions[oldestID]; session.stream != nil {
+		session.stream.cancel()
+	}
+	delete(s.sessions, oldestID)
 }
 
 func (s *Engine) sweepSessionsLoop() {
@@ -319,8 +361,8 @@ func (s *Engine) sweepSessions() {
 	defer s.sessMu.Unlock()
 	for sessionID, session := range s.sessions {
 		if now.After(session.deadline) {
-			if session.cancel != nil {
-				session.cancel()
+			if session.stream != nil {
+				session.stream.cancel()
 			}
 			delete(s.sessions, sessionID)
 		}
@@ -336,16 +378,20 @@ func (s *Engine) sessionAlive(sessionID, subject string) (alive bool) {
 		return false
 	}
 	if time.Now().After(session.deadline) {
-		if session.cancel != nil {
-			session.cancel()
+		if session.stream != nil {
+			session.stream.cancel()
 		}
 		delete(s.sessions, sessionID)
 		return false
 	}
-	return session.subject == subject
+	if session.subject != subject {
+		return false
+	}
+	session.deadline = time.Now().Add(s.sessionTTL())
+	return true
 }
 
-func (s *Engine) attachIfAlive(sessionID, subject string, cancel context.CancelFunc) (alive bool, busy bool) {
+func (s *Engine) attachIfAlive(sessionID, subject string, handle *streamHandle) (alive bool, busy bool) {
 
 	s.sessMu.Lock()
 	defer s.sessMu.Unlock()
@@ -354,8 +400,8 @@ func (s *Engine) attachIfAlive(sessionID, subject string, cancel context.CancelF
 		return false, false
 	}
 	if time.Now().After(session.deadline) {
-		if session.cancel != nil {
-			session.cancel()
+		if session.stream != nil {
+			session.stream.cancel()
 		}
 		delete(s.sessions, sessionID)
 		return false, false
@@ -363,11 +409,23 @@ func (s *Engine) attachIfAlive(sessionID, subject string, cancel context.CancelF
 	if session.subject != subject {
 		return false, false
 	}
-	if session.cancel != nil {
+	session.deadline = time.Now().Add(s.sessionTTL())
+	if session.stream != nil {
 		return true, true
 	}
-	session.cancel = cancel
+	session.stream = handle
 	return true, false
+}
+
+func (s *Engine) detachIfAlive(sessionID string, handle *streamHandle) {
+
+	s.sessMu.Lock()
+	defer s.sessMu.Unlock()
+	session, ok := s.sessions[sessionID]
+	if !ok || session.stream != handle {
+		return
+	}
+	session.stream = nil
 }
 
 func (s *Engine) closeSession(sessionID, subject string) (closed bool) {
@@ -379,8 +437,8 @@ func (s *Engine) closeSession(sessionID, subject string) (closed bool) {
 		return false
 	}
 	delete(s.sessions, sessionID)
-	if session.cancel != nil {
-		session.cancel()
+	if session.stream != nil {
+		session.stream.cancel()
 	}
 	return true
 }
@@ -620,6 +678,24 @@ func (s *Engine) listPageSize() (size int) {
 	return s.ListPageSize
 }
 
+func (s *Engine) missingPromptArgument(name string, arguments map[string]string) (missing string, found bool) {
+
+	for _, prompt := range s.Prompts {
+		if prompt.Name != name {
+			continue
+		}
+		for _, argument := range prompt.Arguments {
+			if !argument.Required {
+				continue
+			}
+			if _, ok := arguments[argument.Name]; !ok {
+				return argument.Name, true
+			}
+		}
+	}
+	return "", false
+}
+
 func (s *Engine) handlePromptsGet(ctx context.Context, msg Message, meta RequestMeta, emitter Emitter) (err error) {
 
 	var params struct {
@@ -633,6 +709,9 @@ func (s *Engine) handlePromptsGet(ctx context.Context, msg Message, meta Request
 	}
 	if s.GetPrompt == nil {
 		return MethodNotFound("prompts/get")
+	}
+	if missing, found := s.missingPromptArgument(params.Name, params.Arguments); found {
+		return InvalidParams("missing required argument: "+missing, nil)
 	}
 	if params.RequestState != "" {
 

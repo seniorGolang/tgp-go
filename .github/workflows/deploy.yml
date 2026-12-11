@@ -93,7 +93,7 @@ jobs:
 
           echo "Building plugin: $PLUGIN_NAME (directory: $PLUGIN_DIR)"
           cd ../..
-          GOOS=wasip1 GOARCH=wasm go build -o "$PLUGIN_DIR_PATH/$PLUGIN_NAME.tgp" -buildmode=c-shared "./$PLUGIN_DIR_PATH"
+          GOOS=wasip1 GOARCH=wasm go build -ldflags "-s -w -X tgp/internal.Version=${PLUGIN_VERSION}" -o "$PLUGIN_DIR_PATH/$PLUGIN_NAME.tgp" -buildmode=c-shared "./$PLUGIN_DIR_PATH"
 
           gzip -9 -c "$PLUGIN_DIR_PATH/$PLUGIN_NAME.tgp" > "$PLUGIN_DIR_PATH/$PLUGIN_NAME.tgp.tmp" && mv "$PLUGIN_DIR_PATH/$PLUGIN_NAME.tgp.tmp" "$PLUGIN_DIR_PATH/$PLUGIN_NAME.tgp"
 

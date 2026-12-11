@@ -56,17 +56,21 @@ func TestMemoryTaskStoreSweepExpired(t *testing.T) {
 	}
 }
 
-// TestTaskExpiredNilTTLDeclaration — TTLMs == nil: декларация «без TTL»,
-// такая задача выселению не подлежит.
-func TestTaskExpiredNilTTLDeclaration(t *testing.T) {
+// TestTaskExpiredDefaultTTL — TTLMs == nil или <= 0: применяется дефолтный
+// TTL, задача старше него выселяется, свежая живёт.
+func TestTaskExpiredDefaultTTL(t *testing.T) {
 
-	task := Task{TaskID: "t3", CreatedAt: time.Now().Add(-time.Hour).UTC().Format(time.RFC3339Nano)}
-	if taskExpired(task, time.Now()) {
-		t.Fatal("nil TTLMs — по декларации разработчика задача бессрочна")
+	stale := Task{TaskID: "t3", CreatedAt: time.Now().Add(-2 * defaultTaskTTL).UTC().Format(time.RFC3339Nano)}
+	if !taskExpired(stale, time.Now()) {
+		t.Fatal("задача без TTL старше дефолтного должна истекать")
+	}
+	fresh := Task{TaskID: "t4", CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	if taskExpired(fresh, time.Now()) {
+		t.Fatal("свежая задача без TTL не должна истекать")
 	}
 	zero := int64(0)
-	task.TTLMs = &zero
-	if taskExpired(task, time.Now()) {
-		t.Fatal("нулевой TTLMs не должен трактоваться как истёкший")
+	fresh.TTLMs = &zero
+	if taskExpired(fresh, time.Now()) {
+		t.Fatal("нулевой TTLMs должен трактоваться как дефолтный, не как истёкший")
 	}
 }

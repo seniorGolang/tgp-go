@@ -14,12 +14,13 @@ import (
 
 const maxStdioLine = 1 << 20
 
+var errStdioLineLong = errors.New("line exceeds 1 MiB")
+
 func (s *Engine) ServeStdio(ctx context.Context, stdin io.Reader, stdout io.Writer) (err error) {
 
 	scope := newConnScope()
 	ctx = WithConnScope(ctx, scope)
-	scanner := bufio.NewScanner(stdin)
-	scanner.Buffer(make([]byte, 0, 64*1024), maxStdioLine)
+	reader := bufio.NewReaderSize(stdin, 64*1024)
 	var writeMu sync.Mutex
 	write := func(msg Message) error {
 		writeMu.Lock()
@@ -37,24 +38,47 @@ func (s *Engine) ServeStdio(ctx context.Context, stdin io.Reader, stdout io.Writ
 	inbox := make(chan Message, 32)
 	scanDone := make(chan error, 1)
 	go func() {
-		for scanner.Scan() {
+		for {
+			var line []byte
+			var readErr error
+			if line, readErr = readStdioLine(reader); readErr != nil {
+				if errors.Is(readErr, errStdioLineLong) {
+					select {
+					case <-ctx.Done():
+						scanDone <- nil
+						return
+					default:
+					}
+					_ = write(NewErrorMessage(nil, ErrorInvalidRequest, readErr.Error(), nil))
+					continue
+				}
+				if errors.Is(readErr, io.EOF) {
+					scanDone <- nil
+					return
+				}
+				scanDone <- readErr
+				return
+			}
 			select {
 			case <-ctx.Done():
 				scanDone <- nil
 				return
 			default:
 			}
-			payload := trimNewline(scanner.Bytes())
-			if len(payload) == 0 {
+			if len(line) == 0 {
 				continue
 			}
-			var msg Message
+			var msgs []Message
 			var decodeErr error
-			if msg, decodeErr = DecodeMessage(payload); decodeErr != nil {
+			if msgs, _, decodeErr = DecodeMessages(line); decodeErr != nil {
 				_ = write(NewErrorMessage(nil, ErrorInvalidRequest, decodeErr.Error(), nil))
-			} else if msg.IsNotification() {
-				_ = s.Handle(ctx, msg, discardEmitter{})
-			} else {
+				continue
+			}
+			for _, msg := range msgs {
+				if msg.IsNotification() {
+					_ = s.Handle(ctx, msg, discardEmitter{})
+					continue
+				}
 				select {
 				case inbox <- msg:
 				case <-ctx.Done():
@@ -63,7 +87,6 @@ func (s *Engine) ServeStdio(ctx context.Context, stdin io.Reader, stdout io.Writ
 				}
 			}
 		}
-		scanDone <- scanner.Err()
 	}()
 	var workers sync.WaitGroup
 	defer workers.Wait()
@@ -102,13 +125,52 @@ func (s *Engine) ServeStdio(ctx context.Context, stdin io.Reader, stdout io.Writ
 			if scanErr == nil {
 				return nil
 			}
-			if errors.Is(scanErr, bufio.ErrTooLong) {
-
-				_ = write(NewErrorMessage(nil, ErrorInvalidRequest, "line exceeds 1 MiB", nil))
-			}
 			err = scanErr
 			return
 		}
+	}
+}
+
+func readStdioLine(reader *bufio.Reader) (line []byte, err error) {
+
+	var chunk []byte
+	for {
+		if chunk, err = reader.ReadSlice('\n'); err == nil {
+			return trimNewline(append(line, chunk...)), nil
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			line = append(line, chunk...)
+			if len(line) > maxStdioLine {
+				if drainErr := drainStdioLine(reader); drainErr != nil {
+					return nil, drainErr
+				}
+				return nil, errStdioLineLong
+			}
+			continue
+		}
+		if errors.Is(err, io.EOF) {
+			if len(chunk) > 0 {
+				return trimNewline(append(line, chunk...)), nil
+			}
+			if len(line) > 0 {
+				return trimNewline(line), nil
+			}
+			return nil, io.EOF
+		}
+		return nil, err
+	}
+}
+
+func drainStdioLine(reader *bufio.Reader) (err error) {
+
+	for {
+		if _, err = reader.ReadSlice('\n'); err == nil {
+			return nil
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		return nil
 	}
 }
 

@@ -155,11 +155,8 @@ func TestRenderTransportJsonRPC_SnapshotsOverlayWithoutGetter(t *testing.T) {
 	if !strings.Contains(source, "func (srv *Server) serveMethodJsonRPC(") {
 		t.Fatalf("expected shared single dispatcher:\n%s", source)
 	}
-	if !strings.Contains(source, `if method != methodName`) {
-		t.Fatalf("empty method must mismatch like unknown method:\n%s", source)
-	}
-	if strings.Contains(source, `method != ""`) {
-		t.Fatalf("empty method must not bypass method check:\n%s", source)
+	if !strings.Contains(source, `if method != "" && method != methodName`) {
+		t.Fatalf("per-method routes must allow empty body method (path selected the handler):\n%s", source)
 	}
 	if strings.Count(source, "StatusNoContent") != 2 {
 		t.Fatalf("only sendResponse/sendJSONRPCResponse may answer 204 (empty batch, notification):\n%s", source)
@@ -170,8 +167,8 @@ func TestRenderTransportJsonRPC_SnapshotsOverlayWithoutGetter(t *testing.T) {
 	if !strings.Contains(source, "err = dual.ExternalError()") {
 		t.Fatalf("paired errors must be swapped to their external form:\n%s", source)
 	}
-	if !strings.Contains(source, "marked.WireInternal()") {
-		t.Fatalf("unpaired WireInternal-marked errors must be masked to internalError:\n%s", source)
+	if strings.Contains(source, "WireInternal") {
+		t.Fatalf("wireInternal flag is removed: error separation is wireExternal + withErrorCode only:\n%s", source)
 	}
 	if !strings.Contains(source, "code = coder.Code()") {
 		t.Fatalf("wire code must be overridable by the carried error's Code():\n%s", source)

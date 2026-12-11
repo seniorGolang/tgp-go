@@ -29,52 +29,52 @@ tg mcp -o internal/mcp
 tg mcp --out internal/mcp --contracts WeatherMCP
 ```
 
-| Параметр | Обязательный | Описание |
-|----------|--------------|----------|
-| `out` / `-o` | да | Каталог пакета (basename = имя пакета) |
-| `contracts-dir` | нет | Каталог контрактов (default `contracts`) |
-| `contracts` | нет | Фильтр имён контрактов |
-| `from-db` | нет | Закреплённая модель astg-db |
+| Параметр        | Обязательный | Описание                                 |
+|-----------------|--------------|------------------------------------------|
+| `out` / `-o`    | да           | Каталог пакета (basename = имя пакета)   |
+| `contracts-dir` | нет          | Каталог контрактов (default `contracts`) |
+| `contracts`     | нет          | Фильтр имён контрактов                   |
+| `from-db`       | нет          | Закреплённая модель astg-db              |
 
 ## Аннотации
 
 ### Interface
 
-| Аннотация | Эффект |
-|-----------|--------|
-| `mcp-server` | включает контракт в генерацию |
-| `mcp-path=/mcp` | HTTP path endpoint |
-| `mcp-http` / `mcp-stdio` | сужают транспорты (без них — оба) |
-| `title` / `version` | `serverInfo` |
-| `desc` / `mcp-instructions` | `instructions` в discover; длинный текст — `file:path` / `file:path#Section` (как у `desc` в ASTG) |
-| `mcp-cache-ttl` / `mcp-cache-scope` | cache hints |
-| `mcp-list-changed` | capability listChanged + subscribe |
-| `mcp-ext-skills` / `mcp-skills` / `mcp-ext-skills-dir` | Skills extension |
-| `mcp-ext-tasks` | Tasks extension |
-| `mcp-ext-ui` | MCP Apps / UI |
-| `mcp-ext-oauth-cc` / `mcp-ext-enterprise-auth` | auth advertise |
-| `mcp-resource-metadata` | Protected Resource Metadata |
+| Аннотация                                              | Эффект                                                                                             |
+|--------------------------------------------------------|----------------------------------------------------------------------------------------------------|
+| `mcp-server`                                           | включает контракт в генерацию                                                                      |
+| `mcp-path=/mcp`                                        | HTTP path endpoint                                                                                 |
+| `mcp-http` / `mcp-stdio`                               | сужают транспорты (без них — оба)                                                                  |
+| `title` / `version`                                    | `serverInfo`                                                                                       |
+| `desc` / `mcp-instructions`                            | `instructions` в discover; длинный текст — `file:path` / `file:path#Section` (как у `desc` в ASTG) |
+| `mcp-cache-ttl` / `mcp-cache-scope`                    | cache hints                                                                                        |
+| `mcp-list-changed`                                     | capability listChanged + subscribe                                                                 |
+| `mcp-ext-skills` / `mcp-skills` / `mcp-ext-skills-dir` | Skills extension                                                                                   |
+| `mcp-ext-tasks`                                        | Tasks extension                                                                                    |
+| `mcp-ext-ui`                                           | MCP Apps / UI                                                                                      |
+| `mcp-ext-oauth-cc` / `mcp-ext-enterprise-auth`         | auth advertise                                                                                     |
+| `mcp-resource-metadata`                                | Protected Resource Metadata                                                                        |
 
 ### Method
 
-| Аннотация | Роль |
-|-----------|------|
-| `mcp=tool` | tools/list + tools/call |
-| `mcp=resource` + `mcp-uri` | static resource |
-| `mcp=template` + `mcp-uri` | resources/templates + read |
-| `mcp=prompt` | prompts/list + prompts/get |
-| `mcp=complete` + `mcp-ref` | completion/complete (`mcp-ref` = prompt name или resource/template URI) |
-| `mcp=resources-list` | динамический resources/list |
-| `mcp=skills-list` / `mcp=skill-get` / `mcp=directory` | dynamic Skills / directory |
-| `mcp-ui` / `mcp-ui-visibility` | tool → UI resource |
-| `mcp-task` | tool may return task |
-| `mcp-name` | wire name (default LowerCamel) |
-| `mcp-mime` | MIME ресурса (default `application/json`; `ui://` → `text/html;profile=mcp-app`) |
-| `mcp-title` | человекочитаемый заголовок tool/resource |
-| `mcp-annotations` | tool annotations |
-| `mcp-icons` | JSON icons for tools/list |
-| `mcp-content` | both\|structured\|text |
-| `mcp-header` (field) | `x-mcp-header` → `Mcp-Param-*` |
+| Аннотация                                             | Роль                                                                             |
+|-------------------------------------------------------|----------------------------------------------------------------------------------|
+| `mcp=tool`                                            | tools/list + tools/call                                                          |
+| `mcp=resource` + `mcp-uri`                            | static resource                                                                  |
+| `mcp=template` + `mcp-uri`                            | resources/templates + read                                                       |
+| `mcp=prompt`                                          | prompts/list + prompts/get                                                       |
+| `mcp=complete` + `mcp-ref`                            | completion/complete (`mcp-ref` = prompt name или resource/template URI)          |
+| `mcp=resources-list`                                  | динамический resources/list                                                      |
+| `mcp=skills-list` / `mcp=skill-get` / `mcp=directory` | dynamic Skills / directory                                                       |
+| `mcp-ui` / `mcp-ui-visibility`                        | tool → UI resource                                                               |
+| `mcp-task`                                            | tool may return task                                                             |
+| `mcp-name`                                            | wire name (default LowerCamel)                                                   |
+| `mcp-mime`                                            | MIME ресурса (default `application/json`; `ui://` → `text/html;profile=mcp-app`) |
+| `mcp-title`                                           | человекочитаемый заголовок tool/resource                                         |
+| `mcp-annotations`                                     | tool annotations                                                                 |
+| `mcp-icons`                                           | JSON icons for tools/list                                                        |
+| `mcp-content`                                         | both\|structured\|text                                                           |
+| `mcp-header` (field)                                  | `x-mcp-header` → `Mcp-Param-*`                                                   |
 
 `[]byte` resource → `blob`; prompt messages / content blocks нормализуются runtime.
 Pagination list: `WithListPageSize`. Completion: `ref/prompt.name` /
@@ -86,8 +86,7 @@ Pagination list: `WithListPageSize`. Completion: `ref/prompt.name` /
 `resources/directory/read`. Динамика: `mcp=skills-list` / `mcp=skill-get` /
 `mcp=directory`.
 
-**Scope:** server features 2026-07-28 + opt-in official extensions
-(skills, tasks, UI, auth advertise). Вне scope: OAuth AS, deprecated logging /
+**Scope:** server features 2026-07-28 + opt-in official extensions (skills, tasks, UI, auth advertise). Вне scope: OAuth AS, deprecated logging /
 `notifications/message`, host `ui/*` bridge.
 
 ## Использование

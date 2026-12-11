@@ -77,12 +77,12 @@ return subscriber.Run(ctx)
 
 **Четыре формы handler (ровно одна на контракт; ноль/nil/две — ошибка):**
 
-| Форма | Вход |
-|---|---|
-| `{Contract}` | одно событие `T` |
-| `{Contract}Meta` | `T` + `Meta` (key, headers, topic, partition, offset, timestamp) — **рекомендуемый default** |
-| `{Contract}Slice` | `[]T` |
-| `{Contract}Batch` | `Batch[T]` (value + Meta на запись) |
+| Форма             | Вход                                                                                         |
+|-------------------|----------------------------------------------------------------------------------------------|
+| `{Contract}`      | одно событие `T`                                                                             |
+| `{Contract}Meta`  | `T` + `Meta` (key, headers, topic, partition, offset, timestamp) — **рекомендуемый default** |
+| `{Contract}Slice` | `[]T`                                                                                        |
+| `{Contract}Batch` | `Batch[T]` (value + Meta на запись)                                                          |
 
 Commit-политики: `CommitAfterBatch` (default, at-least-once, commit после
 успешного handler) и `CommitAuto` (at-most-once, offset может уйти до успеха) —
@@ -101,8 +101,7 @@ Commit-политики: `CommitAfterBatch` (default, at-least-once, commit по
 - Топики глобально уникальны в проекте.
 - `Auth` + `SASL` только вместе; `TLS` независимо.
 - Идемпотентность/DLQ — в приложении, не в сгенерированном коде.
-- Имена ожидаемых артефактов: конструктор `New`, options, методы контрактов
-  (`OrderEvents()`), `Close` (pub) / `Run`+`Close` (sub).
+- Имена ожидаемых артефактов: конструктор `New`, options, методы контрактов (`OrderEvents()`), `Close` (pub) / `Run`+`Close` (sub).
 
 ## Верификация
 

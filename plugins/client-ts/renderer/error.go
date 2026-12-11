@@ -40,7 +40,9 @@ func (r *ClientRenderer) RenderClientError() (err error) {
 		file.Line()
 	}
 
-	if r.HasHTTP() {
+	// JSON-RPC клиент ходит по HTTP и на не-2xx разворачивает ответ в
+	// декодированную ошибку — декодер нужен и без @tg http контрактов.
+	if r.HasHTTP() || r.HasJSONRPC() {
 		file.Add(r.renderResponseErrorClass())
 		file.Line()
 		file.Add(r.renderHTTPErrorDecoderType())

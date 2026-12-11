@@ -50,7 +50,7 @@ func TestWriteSSEError_WritesJSONRPCError(t *testing.T) {
 	}
 }
 
-func TestWriteSSEError_SanitizesInternal(t *testing.T) {
+func TestWriteSSEError_PlainErrorUnmasked(t *testing.T) {
 
 	var buf bytes.Buffer
 	writer := bufio.NewWriter(&buf)
@@ -58,7 +58,7 @@ func TestWriteSSEError_SanitizesInternal(t *testing.T) {
 	if err := WriteSSEError(writer, id, errors.New("sql: secret"), nil); err != nil {
 		t.Fatalf("WriteSSEError: %v", err)
 	}
-	if strings.Contains(buf.String(), "sql") || !strings.Contains(buf.String(), `"message":"internal error"`) {
+	if !strings.Contains(buf.String(), `"code":-32000`) || !strings.Contains(buf.String(), `"message":"sql: secret"`) {
 		t.Fatalf("WriteSSEError output = %q", buf.String())
 	}
 }

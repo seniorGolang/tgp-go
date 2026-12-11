@@ -417,3 +417,175 @@ func assertStreamAbortContract(t *testing.T, source string, wantWS bool, wantSSE
 		t.Fatalf("streamSSE must use finally for reader cleanup:\n%s", source)
 	}
 }
+
+// TestRenderStreamClient_CookieUsesSanitizeNotEncode — cookie-аргумент уходит
+// в заголовок как есть (зеркально Go http.Cookie): encodeURIComponent искажал
+// base64-значения (+ / =).
+func TestRenderStreamClient_CookieUsesSanitizeNotEncode(t *testing.T) {
+
+	project := &model.Project{
+		ModulePath: "example",
+		Version:    "1.0.0",
+		Types:      map[string]*model.Type{},
+		Contracts: []*model.Contract{
+			{
+				Name:    "Live",
+				PkgPath: "example/contracts",
+				Annotations: tags.DocTags{
+					model.TagServerSSE:  "",
+					model.TagHTTPPrefix: "api/v1",
+				},
+				Methods: []*model.Method{
+					{
+						Name: "Subscribe",
+						Annotations: tags.DocTags{
+							model.TagStream:      model.StreamModeServer,
+							model.TagSSEPath:     "/sse/live/subscribe",
+							model.TagHTTPCookies: "token|SessionId|explicit",
+						},
+						Args: []*model.Variable{
+							{Name: "ctx", TypeID: "context:Context"},
+							{Name: "token", TypeID: "string"},
+						},
+						Results: []*model.Variable{
+							{Name: "ticks", ChanOf: &model.TypeRef{TypeID: "string"}, ChanDirection: 2},
+							{Name: "err", TypeID: "error"},
+						},
+					},
+				},
+			},
+		},
+	}
+	dir := t.TempDir()
+	renderer := NewClientRenderer(project, dir, false, "", true)
+	if err := renderer.RenderExchangeTypes(project.Contracts[0]); err != nil {
+		t.Fatalf("RenderExchangeTypes: %v", err)
+	}
+	if err := renderer.RenderJSONRPCClientClass(project.Contracts[0]); err != nil {
+		t.Fatalf("RenderJSONRPCClientClass: %v", err)
+	}
+	source, readErr := os.ReadFile(filepath.Join(dir, "live.ts"))
+	if readErr != nil {
+		t.Fatalf("read live.ts: %v", readErr)
+	}
+	src := string(source)
+	if !strings.Contains(src, `Cookie: ["SessionId" + "=" + sanitizeCookieValue(String(token))]`) {
+		t.Fatalf("cookie must be sanitized, not percent-encoded:\n%s", src)
+	}
+	if !strings.Contains(src, `{sanitizeCookieValue} from './form'`) {
+		t.Fatalf("live.ts must import sanitizeCookieValue from ./form:\n%s", src)
+	}
+}
+
+// TestRenderJsonRPCLibrary_batchSurfacesHTTPError — callBatch при не-2xx
+// бросает декодированную ошибку (статус и тело не глотаются), batch()
+// раздаёт её колбэкам.
+func TestRenderJsonRPCLibrary_batchSurfacesHTTPError(t *testing.T) {
+
+	dir := t.TempDir()
+	renderer := NewClientRenderer(testHTTPProject("1.0.0"), dir, false, "", true)
+	if err := renderer.RenderClientError(); err != nil {
+		t.Fatalf("RenderClientError: %v", err)
+	}
+	if err := renderer.RenderJSONRPCLibrary(); err != nil {
+		t.Fatalf("RenderJSONRPCLibrary: %v", err)
+	}
+	if err := renderer.RenderClient(); err != nil {
+		t.Fatalf("RenderClient: %v", err)
+	}
+	libRaw, libErr := os.ReadFile(filepath.Join(dir, "jsonrpc", "client.ts"))
+	if libErr != nil {
+		t.Fatalf("read jsonrpc/client.ts: %v", libErr)
+	}
+	libSource := string(libRaw)
+	for _, want := range []string{
+		`import {defaultHTTPErrorDecoder} from '../error'`,
+		"throw defaultHTTPErrorDecoder(response.status",
+	} {
+		if !strings.Contains(libSource, want) {
+			t.Fatalf("jsonrpc/client.ts must contain %q, got:\n%s", want, libSource)
+		}
+	}
+	if callBatchIdx := strings.Index(libSource, "async callBatch"); callBatchIdx >= 0 {
+		tail := libSource[callBatchIdx:]
+		if strings.Contains(tail[:strings.Index(tail, "}")+1], "return null") {
+			t.Fatalf("callBatch must not swallow HTTP errors as null:\n%s", libSource)
+		}
+	}
+	clientRaw, clientErr := os.ReadFile(filepath.Join(dir, "client.ts"))
+	if clientErr != nil {
+		t.Fatalf("read client.ts: %v", clientErr)
+	}
+	clientSource := string(clientRaw)
+	for _, want := range []string{
+		"catch (_error) {",
+		"callback(caught, null)",
+	} {
+		if !strings.Contains(clientSource, want) {
+			t.Fatalf("client.ts batch must distribute the caught error, missing %q:\n%s", want, clientSource)
+		}
+	}
+}
+
+// TestRenderStreamHelperSSE_toleratesBrokenFrame — битый data:-кадр
+// пропускается try/catch'ем и не убивает подписку.
+func TestRenderStreamHelperSSE_toleratesBrokenFrame(t *testing.T) {
+
+	project := &model.Project{
+		ModulePath: "example",
+		Version:    "1.0.0",
+		Types:      map[string]*model.Type{},
+		Contracts: []*model.Contract{
+			{
+				Name:    "Live",
+				PkgPath: "example/contracts",
+				Annotations: tags.DocTags{
+					model.TagServerSSE:  "",
+					model.TagHTTPPrefix: "api/v1",
+				},
+				Methods: []*model.Method{
+					{
+						Name: "Subscribe",
+						Annotations: tags.DocTags{
+							model.TagStream:  model.StreamModeServer,
+							model.TagSSEPath: "/sse/live/subscribe",
+						},
+						Args: []*model.Variable{
+							{Name: "ctx", TypeID: "context:Context"},
+							{Name: "symbol", TypeID: "string"},
+						},
+						Results: []*model.Variable{
+							{Name: "ticks", ChanOf: &model.TypeRef{TypeID: "string"}, ChanDirection: 2},
+							{Name: "err", TypeID: "error"},
+						},
+					},
+				},
+			},
+		},
+	}
+	dir := t.TempDir()
+	renderer := NewClientRenderer(project, dir, false, "", true)
+	if err := renderer.RenderExchangeTypes(project.Contracts[0]); err != nil {
+		t.Fatalf("RenderExchangeTypes: %v", err)
+	}
+	if err := renderer.RenderJSONRPCClientClass(project.Contracts[0]); err != nil {
+		t.Fatalf("RenderJSONRPCClientClass: %v", err)
+	}
+	source, readErr := os.ReadFile(filepath.Join(dir, "live.ts"))
+	if readErr != nil {
+		t.Fatalf("read live.ts: %v", readErr)
+	}
+	src := string(source)
+	sseIdx := strings.Index(src, "streamSSE")
+	if sseIdx < 0 {
+		t.Fatalf("SSE contract must emit streamSSE:\n%s", src)
+	}
+	tail := src[sseIdx:]
+	parseIdx := strings.Index(tail, "JSON.parse(")
+	if parseIdx < 0 {
+		t.Fatalf("streamSSE must parse data frames:\n%s", tail)
+	}
+	if !strings.Contains(tail[parseIdx:], "catch (_error) {") || !strings.Contains(tail[parseIdx:], "continue") {
+		t.Fatalf("broken data frame must be skipped, not fatal:\n%s", tail[parseIdx:])
+	}
+}

@@ -58,6 +58,9 @@ func (r *ClientRenderer) RenderClient() (err error) {
 		Id("clientHostnameOnce").Qual(PackageSync, "Once"),
 		Id("cachedClientHostname").String(),
 	)
+	if r.HasWS() || r.HasSSE() {
+		srcFile.Line().Var().Id("wsWriteTimeout").Op("=").Qual(PackageTime, "Second").Op("*").Lit(10)
+	}
 	srcFile.Line().Func().Id("getClientHostname").Params().String().Block(
 		Id("clientHostnameOnce").Dot("Do").Call(Func().Params().Block(
 			List(Id("cachedClientHostname"), Id("_")).Op("=").Qual(PackageOS, "Hostname").Call(),
@@ -102,7 +105,7 @@ func (r *ClientRenderer) RenderClient() (err error) {
 				if r.HasWS() {
 					dict[Id("webSocketDialer")] = Op("&").Id("defaultWebSocketDialer")
 				}
-				if r.HasSSE() {
+				if r.HasWS() || r.HasSSE() {
 					dict[Id("maxSSEEventSize")] = Lit(1 << 20)
 				}
 			}))
@@ -181,19 +184,23 @@ func (r *ClientRenderer) RenderClient() (err error) {
 				})
 				bg.Id("tokenURL").Op(":=").Id("cli").Dot("tokenURL")
 				bg.Id("assertion").Op(":=").Id("cli").Dot("assertion")
+				// База захватывается до обёртки: на момент получения токена
+				// Transport уже Resource/oauth2 — динамическое чтение давало бы
+				// рекурсию через resourceTransport. TLS применён applyTLS ранее.
+				bg.Id("tokenBase").Op(":=").Id("cli").Dot("httpClient").Dot("Transport")
 				bg.Id("cli").Dot("httpClient").Dot("Transport").Op("=").Qual(tokenPkg, "Resource").Call(
-					Id("cli").Dot("httpClient").Dot("Transport"),
+					Id("tokenBase"),
 					Func().Params(Id("ctx").Qual(PackageContext, "Context"), Id("meta").Qual(tokenPkg, "Metadata")).Params(Id("src").Qual(PackageOAuth2, "TokenSource"), Err().Error()).BlockFunc(func(fg *Group) {
 						fg.Var().Id("primary").Qual(PackageOAuth2, "TokenSource")
-						fg.If(List(Id("primary"), Err()).Op("=").Qual(tokenPkg, "JWTBearer").Call(Id("tokenURL"), Id("assertion")).Op(";").Err().Op("!=").Nil()).Block(Return())
-						fg.Return(Qual(tokenPkg, "Exchange").Call(Id("tokenURL"), Id("primary"), Id("meta").Dot("Audience")))
+						fg.If(List(Id("primary"), Err()).Op("=").Qual(tokenPkg, "JWTBearer").Call(Id("tokenURL"), Id("assertion"), Qual(tokenPkg, "BaseTransport").Call(Id("tokenBase"))).Op(";").Err().Op("!=").Nil()).Block(Return())
+						fg.Return(Qual(tokenPkg, "Exchange").Call(Id("tokenURL"), Id("primary"), Id("meta").Dot("Audience"), Qual(tokenPkg, "BaseTransport").Call(Id("tokenBase"))))
 					}),
 					Id("cli").Dot("tokenRetry").Op("..."),
 				)
 			}
 		})
 	}
-	if (r.hasTokenPackage() || r.hasApp2AppAuth()) && r.HasWS() {
+	if (r.hasTokenPackage() || r.hasApp2AppAuth()) && (r.HasWS() || r.HasSSE()) {
 		tokenPkg := r.pkgPath(outDir) + "/token"
 		srcFile.Line().Func().Params(Id("cli").Op("*").Id("Client")).Id("applyDialAuth").
 			Params(Id("ctx").Qual(PackageContext, "Context"), Id("dialHeader").Qual(PackageHTTP, "Header")).
@@ -243,7 +250,7 @@ func (r *ClientRenderer) clientStructFunc(outDir string) Code {
 		if r.HasWS() {
 			sg.Line().Id("webSocketDialer").Op("*").Qual(packageWebsocket, "Dialer")
 		}
-		if r.HasSSE() {
+		if r.HasWS() || r.HasSSE() {
 			sg.Id("maxSSEEventSize").Int()
 		}
 		if r.HasJSONRPC() {

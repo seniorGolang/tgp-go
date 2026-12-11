@@ -41,6 +41,7 @@ func (r *ClientRenderer) renderJSONRPCClient(jsonrpcDir string) (err error) {
 	file.ImportType("./utils/jsonrpc", "RequestRPC", "ResponseRPC", "ID")
 	file.ImportType("../options", "ClientOptions")
 	file.ImportNamed("../headers", "buildClientHeaders")
+	file.ImportNamed("../error", "defaultHTTPErrorDecoder")
 
 	classStmt := tsg.NewStatement().
 		Comment("JSON-RPC 2.0 client").
@@ -258,8 +259,14 @@ func (r *ClientRenderer) renderJSONRPCClient(jsonrpcDir string) (err error) {
 				bg.If(
 					tsg.NewStatement().Op("!").ID("response").Dot("ok"),
 					func(ig *tsg.Group) {
-						ig.Add(tsg.NewStatement().Await(tsg.NewStatement().ID("response").Dot("text").Call()).Semicolon())
-						ig.Return(tsg.NewStatement().ID("null"))
+						// Статус и тело ошибки не глотаются: как в Go-клиенте,
+						// не-2xx разворачивается в декодированную ошибку.
+						ig.Add(tsg.NewStatement().Const("errorBody").Op("=").Await(tsg.NewStatement().ID("response").Dot("text").Call()).Semicolon())
+						ig.Throw(tsg.NewStatement().ID("defaultHTTPErrorDecoder").Call(
+							tsg.NewStatement().ID("response").Dot("status"),
+							tsg.NewStatement().Paren(tsg.NewStatement().ID("response").Dot("headers").Dot("get").Call(tsg.NewStatement().Lit("Content-Type"))).Op("??").Lit(""),
+							tsg.NewStatement().ID("errorBody"),
+						))
 					},
 				)
 

@@ -195,7 +195,7 @@ func (r *ClientRenderer) renderHTTPMethod(grp *tsg.Group, method *model.Method, 
 					pushStmt := tsg.NewStatement().
 						ID(tsLocalVar("cookieParts")).
 						Dot("push").
-						Call(tsg.NewStatement().Lit(cookieName + "=").Op("+").ID("encodeURIComponent").Call(cookieValue)).
+						Call(tsg.NewStatement().Lit(cookieName + "=").Op("+").ID("sanitizeCookieValue").Call(cookieValue)).
 						Semicolon()
 					mg.Add(pushStmt)
 				}

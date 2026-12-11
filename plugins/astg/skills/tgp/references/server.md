@@ -16,15 +16,15 @@ tg server --out transport --contracts=UserService,OrderService
 
 ## Что генерируется
 
-| На контракте | Артефакт |
-|---|---|
-| `http-server` | REST-маршруты Fiber |
-| `jsonRPC-server` | RPC endpoint (`POST /` + mounts по `http-prefix`), batch |
-| `ws-server` + `stream=…` | WebSocket multiplex (JSON-RPC stream) |
-| `sse-server` + `stream=server` | SSE endpoint (`text/event-stream`) |
-| `log`/`metrics`/`trace` | `WithLog` / `WithMetrics` / `WithTrace` |
-| `security` с `http:bearer` | `Auth(...)`, subject в `srvctx.GetSubject` |
-| `handler=` / `http-response=` | ваш Fiber-обработчик вместо сгенерированного (формат `module:Func`) |
+| На контракте                   | Артефакт                                                            |
+|--------------------------------|---------------------------------------------------------------------|
+| `http-server`                  | REST-маршруты Fiber                                                 |
+| `jsonRPC-server`               | RPC endpoint (`POST /` + mounts по `http-prefix`), batch            |
+| `ws-server` + `stream=…`       | WebSocket multiplex (JSON-RPC stream)                               |
+| `sse-server` + `stream=server` | SSE endpoint (`text/event-stream`)                                  |
+| `log`/`metrics`/`trace`        | `WithLog` / `WithMetrics` / `WithTrace`                             |
+| `security` с `http:bearer`     | `Auth(...)`, subject в `srvctx.GetSubject`                          |
+| `handler=` / `http-response=`  | ваш Fiber-обработчик вместо сгенерированного (формат `module:Func`) |
 
 ## Wiring
 
@@ -39,24 +39,24 @@ if err := srv.Fiber().Listen(":8080"); err != nil {
 
 Ключевые опции `New`:
 
-| Option | Назначение |
-|---|---|
-| `{Contract}(impl)` | регистрация реализации (имя = интерфейс) |
-| `SetReadBufferSize` / `SetWriteBufferSize` / `MaxBodySize` / `MaxStreamBodySize` | буферы, лимиты тела (отдельно stream) |
-| `ReadTimeout` / `WriteTimeout` | таймауты |
-| `MaxBatchSize` / `MaxBatchWorkers` | JSON-RPC batch (дефолт 100 / 10) |
-| `MaxWSConnections(n)` / `MaxSSEConnections(n)` | дефолт 512; `0` = без лимита |
-| `MaxOpenStreams(n)` | WS: стримов на соединение (дефолт 64) |
-| `MaxWSMessageSize` | лимит WS-кадра |
-| `StreamWriteTimeout` / `SetSSEHeartbeat` | stream-настройки (значения ≥ 1s) |
-| `WithWSOriginPolicy(...)` | политика Origin для WS-handshake (CSWSH); при cookie-overlay — авто SameOrigin |
-| `MaxClientIDs(n)` | cardinality `client_id` в метриках (дефолт 64; `0` = off → overflow `other`) |
-| `AllowClientLogLevel(...)` | разрешённый уровень клиентских логов |
-| `WithRequestID` / `WithHeader(...)` | request metadata |
-| `TraceSampler` / `TraceInsecure` | настройки трассировки |
-| `DurationBuckets` / `LatencyBuckets` | до `WithMetrics()` |
-| `Auth(opts...)` | bearer JWT, fail-closed |
-| `Use(...)` | Fiber middleware |
+| Option                                                                           | Назначение                                                                     |
+|----------------------------------------------------------------------------------|--------------------------------------------------------------------------------|
+| `{Contract}(impl)`                                                               | регистрация реализации (имя = интерфейс)                                       |
+| `SetReadBufferSize` / `SetWriteBufferSize` / `MaxBodySize` / `MaxStreamBodySize` | буферы, лимиты тела (отдельно stream)                                          |
+| `ReadTimeout` / `WriteTimeout`                                                   | таймауты                                                                       |
+| `MaxBatchSize` / `MaxBatchWorkers`                                               | JSON-RPC batch (дефолт 100 / 10)                                               |
+| `MaxWSConnections(n)` / `MaxSSEConnections(n)`                                   | дефолт 512; `0` = без лимита                                                   |
+| `MaxOpenStreams(n)`                                                              | WS: стримов на соединение (дефолт 64)                                          |
+| `MaxWSMessageSize`                                                               | лимит WS-кадра                                                                 |
+| `StreamWriteTimeout` / `SetSSEHeartbeat`                                         | stream-настройки (значения ≥ 1s)                                               |
+| `WithWSOriginPolicy(...)`                                                        | политика Origin для WS-handshake (CSWSH); при cookie-overlay — авто SameOrigin |
+| `MaxClientIDs(n)`                                                                | cardinality `client_id` в метриках (дефолт 64; `0` = off → overflow `other`)   |
+| `AllowClientLogLevel(...)`                                                       | разрешённый уровень клиентских логов                                           |
+| `WithRequestID` / `WithHeader(...)`                                              | request metadata                                                               |
+| `TraceSampler` / `TraceInsecure`                                                 | настройки трассировки                                                          |
+| `DurationBuckets` / `LatencyBuckets`                                             | до `WithMetrics()`                                                             |
+| `Auth(opts...)`                                                                  | bearer JWT, fail-closed                                                        |
+| `Use(...)`                                                                       | Fiber middleware                                                               |
 
 Дефолтный `fiber.Config` включает `TrustProxy` + `Private`/`Loopback` — за
 прокси доверенные заголовки работают из коробки.
@@ -87,9 +87,12 @@ withRedirect interface { RedirectTo() string }
 ```
 
 Ошибка сервиса, реализующая `ExternalError()`, уходит клиенту в своей внешней
-форме: REST — статус/тело (код через `Code()`, иначе 500), JSON-RPC и стримы —
-`-32000`; исходная ошибка с цепочкой — только в call-лог. Без `ExternalError()`
-— внутренняя маскировка (`-32603`/500). Протокол стримов — ack-first.
+форме: REST — статус/тело, JSON-RPC и стримы — код `-32000`; исходная ошибка
+с цепочкой — только в call-лог. `Code()` применяется вторым шагом и подменяет
+только код. Без `ExternalError()` ошибка уходит как есть: REST — 500,
+JSON-RPC и стримы — `-32000`; маскировка `-32603` («internal error») — только
+когда итоговый код равен `-32603` (например, `Code()` внешней). Протокол
+стримов — ack-first.
 
 ## Health / metrics / shutdown
 

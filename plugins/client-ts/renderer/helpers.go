@@ -354,9 +354,16 @@ func renderStreamHelperSSE() (stmt *tsg.Statement) {
 					fg.If(tsg.NewStatement().Bang().ID("line").Dot("startsWith").Call(tsg.NewStatement().Lit("data:")), func(ig *tsg.Group) {
 						ig.Add(tsg.NewStatement().Continue())
 					})
-					fg.Add(tsg.NewStatement().Const("rpc").Op("=").ID("JSON").Dot("parse").Call(
-						tsg.NewStatement().ID("line").Dot("slice").Call(tsg.NewStatement().Lit(5)).Dot("trim").Call(),
-					).Op("as").Add(tsg.TypeFromString("{ method?: string; params?: { item?: T }; result?: unknown; error?: { code: number; message: string } }")).Semicolon())
+					// Битый кадр пропускается как в Go-клиенте: одна мусорная
+					// строка не убивает подписку.
+					fg.Add(tsg.NewStatement().Var("rpc").Colon().Add(tsg.TypeFromString("{ method?: string; params?: { item?: T }; result?: unknown; error?: { code: number; message: string } } | null")).Op("=").ID("null").Semicolon())
+					fg.Add(tsg.NewStatement().TryCatch(func(tg *tsg.Group) {
+						tg.Add(tsg.NewStatement().ID("rpc").Op("=").ID("JSON").Dot("parse").Call(
+							tsg.NewStatement().ID("line").Dot("slice").Call(tsg.NewStatement().Lit(5)).Dot("trim").Call(),
+						).Op("as").Add(tsg.TypeFromString("{ method?: string; params?: { item?: T }; result?: unknown; error?: { code: number; message: string } }")).Semicolon())
+					}, func(cg *tsg.Group) {
+						cg.Add(tsg.NewStatement().Continue())
+					}, "_error"))
 					fg.If(tsg.NewStatement().ID("rpc").Dot(typeError), func(ig *tsg.Group) {
 						ig.Throw(tsg.NewStatement().This().Dot("baseClient").Dot("decodeRPCError").Call(tsg.NewStatement().ID("rpc").Dot(typeError)))
 					})
